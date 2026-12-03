@@ -24,7 +24,7 @@ What only postgres can prove, and so is written here:
   ``NULL != NULL``.
 
 The bodies run here against the local test PostgreSQL and, re-exported by
-test/integration/ibm/storage/sql/test_sql_lineage_index_storage.py, against the hosted one.
+granite.build.internal:test/integration/ibm/storage/sql/test_sql_lineage_index_storage.py, against the hosted one.
 """
 
 import re

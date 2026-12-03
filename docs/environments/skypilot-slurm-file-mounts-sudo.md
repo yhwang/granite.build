@@ -1,7 +1,7 @@
 # `file_mounts` on sudo-less SLURM (symlink wrap)
 
 **Status:** fixed by [`sky_patches.py`](../../src/gbserver/utils/sky_patches.py) until the fix
-lands in SkyPilot. Covered by `test/integration/ibm/buildrunner/skypilot/slurm_bluevela/test_dpk_pii.py`
+lands in SkyPilot. Covered by `test/integration/ibm/buildrunner/skypilot/slurm_bluevela/test_dpk_pii.py` in the internal repo (granite.build.internal)
 (green on BlueVela SLURM 2026-09-28).
 
 **Affects:** a **bare (non-containerized)** step with an absolute or relative `file_mounts`

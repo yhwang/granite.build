@@ -96,18 +96,22 @@ collecting zero tests — the valid keys are tracked in
 ## Examples
 
 ```shell
-# Run both the basic and cancellation tests for this fixture.
-gbtest test-data/integration/ibm/buildrunner/k8s/1step/cpu/buildtest.yaml
+# This fixture runs on the Bash environment, which needs a STANDALONE server.
+export GB_ENVIRONMENT=STANDALONE
+
+# Run the tests the fixture's `tests:` list names. This one lists only `runner`;
+# without a `tests:` key a fixture runs both `runner` and `runner_cancellation`.
+gbtest test-data/integration/standalone/buildrunner/bash/2target/buildtest.yaml
 
 # Pass extra pytest args after the YAML path — for example, pick a single method:
-gbtest test-data/integration/ibm/buildrunner/k8s/1step/cpu/buildtest.yaml \
-       -k test_runner_cancellation
+gbtest test-data/integration/standalone/buildrunner/bash/2target/buildtest.yaml \
+       -k test_runner
 
 # Verbose output:
-gbtest test-data/integration/ibm/buildrunner/k8s/1step/cpu/buildtest.yaml -vv
+gbtest test-data/integration/standalone/buildrunner/bash/2target/buildtest.yaml -vv
 
 # Collect only — see what would run without actually running it.
-gbtest test-data/integration/ibm/buildrunner/k8s/1step/cpu/buildtest.yaml \
+gbtest test-data/integration/standalone/buildrunner/bash/2target/buildtest.yaml \
        --collect-only -q
 ```
 
@@ -196,7 +200,7 @@ test class (so it shows up in the IDE Test Explorer and runs as part of the
 normal pytest run), drop a small concrete subclass next to the existing tests:
 
 ```python
-# test/integration/ibm/buildrunner/k8s/test_buildrunner_1step_cpu.py
+# test/integration/standalone/buildrunner/bash/test_buildrunner_2target.py
 from pathlib import Path
 
 import pytest
@@ -204,16 +208,17 @@ from libgbtest.buildrunner.buildtest import (
     AbstractYamlBuildRunnerTest,
     get_test_data_dir_for,
 )
-from libgbtest.constants import extended_testing_only
 
-pytestmark = pytest.mark.ibm
+pytestmark = [
+    pytest.mark.standalone,
+    pytest.mark.usefixtures("allow_bash_environment"),
+]
 
 
-@extended_testing_only
-@pytest.mark.xdist_group(name="buildtest_cpu")
-class TestBuildRunner1StepCPU(AbstractYamlBuildRunnerTest):
+@pytest.mark.xdist_group(name="buildtest_local")
+class TestBuildRunner2TargetMemLocal(AbstractYamlBuildRunnerTest):
     def _get_yaml_spec_dir(self) -> Path:
-        return get_test_data_dir_for(__file__) / "1step/cpu"
+        return get_test_data_dir_for(__file__) / "2target"
 ```
 
 The single override (`_get_yaml_spec_dir`) is the entire body — everything

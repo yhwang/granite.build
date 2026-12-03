@@ -11,11 +11,11 @@ Tests are driven through the **Makefile** (which wraps `pytest`) and, for build-
 | Target | Use |
 |--------|-----|
 | `make venv` | Standalone venv (`[standalone,thirdparty,dev]`, no IBM Artifactory). Used by the quick/extended suites and the SkyPilot PR workflow (`skypilot-pr.yml`). |
-| `make ibm-venv` | IBM venv (`[all,dev]`); needs `ARTIFACTORY_USER` / `ARTIFACTORY_API_KEY`. Used by the `ibm-quick-tests`/`ibm-extended-tests` suites and `cicd-pr-test`/`cicd-merge-test`. |
+| `make ibm-venv` | IBM venv (`[all,dev]`); needs `ARTIFACTORY_USER` / `ARTIFACTORY_API_KEY`. Used by `cicd-pr-test`/`cicd-merge-test`. |
 
 Both build into the single `.venv`, so building one replaces the other. The build records
-the flavor in `.venv/.flavor`, and the IBM test targets (`ibm-quick-tests`, `ibm-extended-tests`,
-`test-pr`, `test-merge`) refuse to run if it is not `ibm` (a venv built before this file existed
+the flavor in `.venv/.flavor`, and the IBM-venv test targets (`test-pr`, `test-merge`) refuse to
+run if it is not `ibm` (a venv built before this file existed
 only gets a warning). The old names
 (`standalone-venv`, `dev-venv`, `cicd-venv`, `demo-venv`, `g4os-skypilot-venv`) are deprecated aliases.
 
@@ -96,7 +96,10 @@ The two you'll reach for most:
 
 - **`ibm`** — requires **IBM infrastructure** (cloud, cluster, RabbitMQ, …). Open-source and
   standalone runs exclude these with `-m "not ibm"`. Running them needs the
-  [IBM-infrastructure env vars](#test-modes-and-environment-variables) below.
+  [IBM-infrastructure env vars](#test-modes-and-environment-variables) below. The ibm-marked
+  integration tests are in the internal repo (granite.build.internal), which runs them against a
+  checkout of this one. The few still here are the step build tests under `test/steps/` (moving
+  there too) and one test in `test/unit/uri/test_git.py`.
 - **`extended`** — slow / real-infrastructure tests (defined as `extended_testing_only = pytest.mark.extended`
   in [`test/libgbtest/constants.py`](../../test/libgbtest/constants.py)). The fast suites run `-m "not extended"`;
   `make extended-tests` (or `pytest -m extended`) includes them. There is **no enable-flag environment
@@ -136,7 +139,7 @@ For the IBM-infra tags, the Makefile prints ready-to-`source` lines (`export GBS
 run against the image you built.
 
 > **`hf://` push tests need a write token.** Tests that push an `hf://` output (e.g. the gated
-> `test/integration/ibm/buildrunner/skypilot/aws/test_shared_fs.py`) resolve `HF_TOKEN` through
+> `test/integration/standalone/buildrunner/skypilot_aws/test_shared_fs.py`) resolve `HF_TOKEN` through
 > `conftest.set_test_env` — from the shared SPS `hf-token` secret unless overridden. That secret should be a
 > **write**-capable token; otherwise run with `GBTEST_SPS_ENABLE_ENV_VAR_OVERRIDE=true` and a local write
 > `HF_TOKEN`. Note that an ambient `HF_TOKEN` env var also takes precedence over the token from
@@ -195,8 +198,9 @@ test/
 ├── libgbtest/             # shared harness (incl. buildrunner/{buildtest,gbtest,gbtest_runner}.py)
 ├── unit/                  # unit tests
 ├── integration/
-│   ├── ibm/               # @pytest.mark.ibm — IBM infrastructure
-│   └── standalone/        # standalone/open-source
+│   ├── environment/       # environment backends (docker, SkyPilot SLURM)
+│   ├── messaging/         # NATS / messaging
+│   └── standalone/        # standalone/open-source (incl. buildrunner/skypilot_aws: AWS, gated on credentials)
 └── e2e/                   # end-to-end
 ```
 
@@ -210,8 +214,8 @@ The API tests (artifacts, builds, lineage, spaces) run twice from one set of tes
   storage is SQLite, the `public` space is `configurations/spaces/local`, and tests needing two users
   (admin vs. non-admin) get them by switching `GBSERVER_API_USER` per request. The lineage tests use the
   real WandB lineage store with its WandB service stubbed out.
-- **`test/integration/ibm/api/`** subclasses the same mixins with `AbstractAPITest` and runs them on
-  **GitHub-token auth** (`GBSERVER_GITHUB_TOKEN`, plus `GBTEST_ADMIN_GITHUB_TOKEN` /
+- **`test/integration/ibm/api/` in the internal repo (granite.build.internal)** subclasses the same
+  mixins with `AbstractAPITest` and runs them on **GitHub-token auth** (`GBSERVER_GITHUB_TOKEN`, plus `GBTEST_ADMIN_GITHUB_TOKEN` /
   `GBTEST_NON_ADMIN_GITHUB_TOKEN` for the two-user tests), against the real WandB lineage service.
 
 Write new API tests in the standalone mixins so both copies pick them up. Tests name their callers
@@ -224,9 +228,9 @@ user directly.
 The SQL storage tests follow the same pattern. Their bodies are mixins (`SQL*Tests`) in
 `test/unit/storage/postgres/`, next to the SQLite tests in `test/unit/storage/sqlite/`, and run
 against a **local, TLS-enabled PostgreSQL**.
-`test/integration/ibm/storage/sql/` runs the same tests against the hosted PostgreSQL, plus the
-`*Legacy*` tests. Those read existing rows in the hosted database's real tables, so they exist only
-in the IBM copy.
+The internal repo's (granite.build.internal) `test/integration/ibm/storage/sql/` runs the same
+tests against the hosted PostgreSQL, plus the `*Legacy*` tests. Those read existing rows in the
+hosted database's real tables, so they exist only in the IBM copy.
 
 ```bash
 make postgres-setup      # start it (also run, best-effort, by `make extended-tests-setup`)
@@ -255,7 +259,7 @@ everything using SQL storage in the run, subprocesses included, at the local ser
 `GBSERVER_SQL_*` in a STANDALONE run while the file exists, set `GBTEST_LOCAL_POSTGRES=false`. If the
 file, which holds the password, is readable by group or others, loading it warns.
 
-The IBM SQL storage tests target the hosted database, so they skip in every STANDALONE run
+The IBM SQL storage tests (in granite.build.internal) target the hosted database, so they skip in every STANDALONE run
 (`requires_hosted_postgres`), whether or not the local server is set up: the STANDALONE schema
 (`standalone`) doesn't exist in the hosted database, and with the env file loaded `GBSERVER_SQL_*` point
 at localhost. Run them with `GB_ENVIRONMENT=STAGING` or `DEV`. They also skip when storage is mocked

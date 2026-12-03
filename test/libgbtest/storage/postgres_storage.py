@@ -17,7 +17,7 @@ class PostgresStorageTestMixin:
 
     Which server is used comes from the GBSERVER_SQL_* connection settings: the
     local test PostgreSQL (test/unit/storage/postgres) or the hosted one
-    (test/integration/ibm/storage/sql).
+    (granite.build.internal:test/integration/ibm/storage/sql).
     """
 
     @classmethod

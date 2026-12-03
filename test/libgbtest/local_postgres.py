@@ -200,4 +200,4 @@ HOSTED_POSTGRES_TEST_MARKS = [
     pytest.mark.live("storage"),
 ]
 """``pytestmark`` for SQL storage test modules that run against the hosted PostgreSQL
-(test/integration/ibm/storage/sql)."""
+(granite.build.internal:test/integration/ibm/storage/sql)."""

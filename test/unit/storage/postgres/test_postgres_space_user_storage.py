@@ -10,7 +10,7 @@ from gbserver.storage.storage import UUID_COLUMN_NAME, BaseItemStorage, BaseStor
 from gbserver.storage.stored_space_user import StoredSpaceUser
 
 # The test bodies are mixins (SQL*Tests) shared with the IBM copy in
-# test/integration/ibm/storage/sql/test_sql_space_user_storage.py,
+# granite.build.internal:test/integration/ibm/storage/sql/test_sql_space_user_storage.py,
 # which runs them against the hosted PostgreSQL; here they run against the
 # local test PostgreSQL.
 pytestmark = LOCAL_POSTGRES_TEST_MARKS

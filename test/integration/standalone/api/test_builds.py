@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-# Shared by the IBM copy (test/integration/ibm/api/test_builds.py), which runs
+# Shared by the IBM copy (granite.build.internal:test/integration/ibm/api/test_builds.py), which runs
 # these tests on GitHub-token auth; here they run on apikey auth.
 pytestmark = pytest.mark.standalone
 

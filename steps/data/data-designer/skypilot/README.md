@@ -64,13 +64,13 @@ once before that, as part of the step config, which is why USAGE.md asks for
 
 The step's tests split the way dpk's do. What lives in this directory is what anyone can
 run, and what `make publish-step` ships. Tests that need IBM infrastructure live in the
-repo's IBM tree and never ship.
+internal repo (granite.build.internal) and never ship.
 
 | Kind | Where | Runs in | Ships? |
 |---|---|---|---|
 | Unit tests | `test/*.py` here | `make test` (Mode 1) | No: only per-cluster subdirs are copied |
 | Open build tests: no keys, no IBM network | `test/<cluster>/` + `test-data/<cluster>/` here | `make test`, then `test/steps/...` (Mode 2) | **Yes** |
-| IBM-only tests: RITS, BlueVela | `test/integration/ibm/buildrunner/skypilot/...` | IBM suites (`pytest.mark.ibm`) | No |
+| IBM-only tests: RITS, BlueVela | granite.build.internal: `test/integration/ibm/buildrunner/skypilot/...` | IBM suites (`pytest.mark.ibm`) | No |
 
 The open build tests use `local_model` (Ollama on the node), so they need no key, no
 secret and no model endpoint. `slurm-ollama` and `kube-ollama` exist; aws is next.
@@ -193,10 +193,12 @@ There are 193 tests in all:
 
   Run with `GB_ENVIRONMENT=STANDALONE GBTEST_MODE=live make test TEST_DIR=test/kube-ollama`.
 
-### IBM-only tests (`test/integration/ibm/buildrunner/skypilot/slurm_local/`)
+### IBM-only tests (granite.build.internal: `test/integration/ibm/buildrunner/skypilot/slurm_local/`)
 
 These run against RITS (IBM-internal) on the local Docker SLURM cluster, and are marked
-`pytest.mark.ibm`. Fixtures are under the matching `test-data/...` directory.
+`pytest.mark.ibm`. They live in the internal repo, granite.build.internal, and run there
+against this checkout (`GB_CHECKOUT`; see that repo's README). Fixtures are under the
+matching `test-data/...` directory there.
 
 | Test | What it proves |
 |---|---|
@@ -207,7 +209,7 @@ These run against RITS (IBM-internal) on the local Docker SLURM cluster, and are
 
 **Before running:**
 
-1. **Cluster:** `make slurm-setup` from the repo root, once.
+1. **Cluster:** `make slurm-setup` from this repo's root, once.
 2. **Space:** `make -C steps/data/data-designer/skypilot space`. The fixtures resolve the
    unpublished step from that rendered Space, whose space name is `public` (the
    `common.mk` default since #513, the same name as `configurations/spaces/local`).
@@ -219,6 +221,8 @@ These run against RITS (IBM-internal) on the local Docker SLURM cluster, and are
    was not found among the 0 available secret(s)".
 4. **Skip gate:** export `RITS_API_KEY`. That only decides whether the tests run; the
    builds read the space secret.
+
+From granite.build.internal, with `GB_CHECKOUT` set to this checkout:
 
 ```
 GB_ENVIRONMENT=STANDALONE GBTEST_MODE=live \

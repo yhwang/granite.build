@@ -197,7 +197,7 @@ backend is reachable:
 > for the kind node's architecture (arm64 on Apple Silicon) and Debian/Ubuntu-based or
 > carrying SkyPilot's bootstrap packages (see docs/environments/skypilot-kubernetes.md,
 > "Custom images"). The IBM-infra build test
-> `test/integration/ibm/buildrunner/skypilot/slurm_bluevela/test_dpk_tok_image.py` runs
+> `test/integration/ibm/buildrunner/skypilot/slurm_bluevela/test_dpk_tok_image.py` (granite.build.internal) runs
 > `tokenization2arrow` with `validate: true` from a prebaked image on BlueVela SLURM; the
 > Dockerfile for that image sits beside its build.yaml. An image for this step must
 > provide **public** DPK (`dpk_<transform>.runtime`), not IBM-internal DPK, whose module

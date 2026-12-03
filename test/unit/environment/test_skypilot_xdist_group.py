@@ -93,7 +93,7 @@ def _skypilot_fixture_test_modules() -> set[pathlib.Path]:
 
 
 def test_every_extended_skypilot_build_test_is_grouped():
-    """ibm-marked tests run only in ibm-extended-tests, never in CI, so are skipped."""
+    """ibm-marked tests run only in the IBM suites, never in CI, so are skipped."""
     modules = [
         m
         for m in _skypilot_fixture_test_modules()

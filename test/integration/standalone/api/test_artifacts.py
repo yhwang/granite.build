@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 import pytest
 
-# Shared by the IBM copy (test/integration/ibm/api/test_artifacts.py), which runs
+# Shared by the IBM copy (granite.build.internal:test/integration/ibm/api/test_artifacts.py), which runs
 # these tests on GitHub-token auth; here they run on apikey auth.
 pytestmark = pytest.mark.standalone
 

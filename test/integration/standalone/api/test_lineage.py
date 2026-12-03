@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Shared by the IBM copy (test/integration/ibm/api/test_lineage.py), which runs
+# Shared by the IBM copy (granite.build.internal:test/integration/ibm/api/test_lineage.py), which runs
 # these tests on GitHub-token auth against the real WandB lineage service; here
 # they run on apikey auth with the WandB service stubbed out.
 pytestmark = pytest.mark.standalone

@@ -186,8 +186,7 @@ check-git-status-clean:
 # matching image was likely never built/pushed to the registry. Bypass with ALLOW_DIRTY.
 #
 # This is a prerequisite only of the live test entrypoints that run cluster/
-# BuildRunnerJob builds pulling the tagged image (extended-tests, ibm-extended-tests,
-# test-pr, test-merge). It is deliberately NOT on the shared .test / py-test targets:
+# BuildRunnerJob builds pulling the tagged image (extended-tests, test-pr, test-merge). It is deliberately NOT on the shared .test / py-test targets:
 # mock/unit suites reached through them never pull an image, so a dirty tag is
 # irrelevant there and the guard would only block the edit -> test -> commit loop.
 .PHONY: check-image-tag-not-dirty
@@ -342,42 +341,11 @@ extended-tests: check-image-tag-not-dirty
 		PYTEST_TEST_TARGETS="$(PYTEST_TEST_TARGETS)"	\
 		.test
 
-.PHONY: ibm-quick-tests-setup
-ibm-quick-tests-setup:
-	$(MAKE) ibm-venv
-
-# GBTEST_MODE=mock defaults GBTEST_MOCK_HF=true so HF is never touched (no HF_TOKEN
-# secret on PRs; avoids HF rate-limit flakes).
-# secret_manager tests require IBM_CLOUD_SECRETS_MANAGER_SERVICE_URL env var, which SPS is not providing or so it seems
-.PHONY: ibm-quick-tests
-ibm-quick-tests: check_ibm_sps_api_key .check-ibm-venv
-	export GB_ENVIRONMENT=STAGING &&			\
-	$(MAKE) GBTEST_MODE=mock				\
-		PYTEST_MARKERS="ibm and not extended" 	\
-		PYTEST_TEST_TARGETS="$(PYTEST_TEST_TARGETS)"	\
-		.test
-
-.PHONY: ibm-extended-tests-setup
-ibm-extended-tests-setup: start-nats
-	$(MAKE) ibm-venv
-
-.PHONY: ibm-extended-tests
-ibm-extended-tests: check_ibm_sps_api_key check-image-tag-not-dirty .check-ibm-venv
-	export GB_ENVIRONMENT=STAGING &&			\
-	$(MAKE) GBTEST_MODE=live				\
-		PYTEST_MARKERS="ibm" 			\
-		PYTEST_TEST_TARGETS="$(PYTEST_TEST_TARGETS)"	\
-		.test
-
-# This key provides access secrets that will be installed in the environment before running the IBM tests.
-.PHONY: check_ibm_sps_api_key
-check_ibm_sps_api_key:
-	@if [ -z "$$GBTEST_SPS_IBMCLOUD_API_KEY" ]; then \
-	    echo The GBTEST_SPS_IBMCLOUD_API_KEY env var must be set to enable access to IBM-specific configuration to run the tests. ;	\
-	    echo See https://github.ibm.com/granite-dot-build/gb-ibmdev-docs/blob/main/docs/getting-started/dev-environment-setup.md for how to acquire a key.;\
-	    exit 1;	\
-	fi;		\
-	echo The GBTEST_SPS_IBMCLOUD_API_KEY env var is present for IBM tests. 
+# The ibm-marked integration tests, and the ibm-quick-tests / ibm-extended-tests
+# targets that ran them, are in the internal repo (granite.build.internal), which runs
+# them against a checkout of this repo. The ibm-marked step build tests under
+# test/steps/ are moving there too; until then, run them with their step's
+# `make -C steps/<step>/skypilot test` or `pytest -m ibm test/steps/...`.
 
 .PHONY: test-pr
 test-pr: check-image-tag-not-dirty .check-ibm-venv
@@ -387,7 +355,7 @@ test-pr: check-image-tag-not-dirty .check-ibm-venv
 	# mock is tracked as separate, follow-up work.
 	$(MAKE) GBTEST_MODE=live				\
 		PYTEST_MARKERS="$(PR_PYTEST_MARKERS)" 		\
-		PYTEST_TEST_TARGETS="test/unit test/e2e test/integration/ibm"	\
+		PYTEST_TEST_TARGETS="test/unit test/e2e"	\
 		.test
 
 .PHONY: cicd-merge-test
@@ -399,7 +367,7 @@ cicd-merge-test:
 test-merge: check-image-tag-not-dirty .check-ibm-venv
 	$(MAKE) GBTEST_MODE=live				\
 		PYTEST_MARKERS="$(MERGE_PYTEST_MARKERS)" 	\
-		PYTEST_TEST_TARGETS="test/unit test/e2e test/integration/ibm"	\
+		PYTEST_TEST_TARGETS="test/unit test/e2e"	\
 		.test
 
 # HF_TOKEN is required for STANDALONE live runs. In mock mode HF is mocked by
@@ -444,8 +412,8 @@ check_hf_token:
 .PHONY: py-test
 py-test:
 	# - Default (all tests): make py-test
-	# - Specific test: make py-test ARGS=test/integration/ibm/utils/test_user_spaces_list.py
-	# - Multiple args: make py-test ARGS="test/integration/ibm/api -k test_artifact_get"
+	# - Specific test: make py-test ARGS=test/integration/standalone/api/test_artifacts.py
+	# - Multiple args: make py-test ARGS="test/integration/standalone/api -k test_artifact_get"
 	# $(MAKE) ibm-venv
 	source $(VENVDIR)/bin/activate && \
 		export GBSERVER_IMAGE_TAG=${IMAGE_TAG} && \
@@ -458,13 +426,6 @@ G4OS_TEST_FILES = \
 	test/unit/builtins/steps/test_s3pull.py \
 	test/unit/builtins/steps/test_s3push.py \
 	test/unit/commands/test_standalone_command.py \
-	test/integration/ibm/environment/test_gpu_types.py \
-	test/integration/ibm/environment/test_runpod.py \
-	test/integration/ibm/environment/test_skypilot.py \
-	test/integration/ibm/messaging/test_nats_messaging.py \
-	test/integration/ibm/messaging/test_optional_rabbitmq.py \
-	test/integration/ibm/spacesecretmanager/test_envspacesecretmanager.py \
-	test/integration/ibm/spacesecretmanager/test_hybridspacesecretmanager.py \
 	test/unit/standalone/test_optional_imports.py \
 	test/unit/standalone/test_optional_lakehouse.py \
 	test/unit/standalone/test_regression_smoke.py \
@@ -554,7 +515,7 @@ test-mock:
 .PHONY: test-live
 test-live:
 	source $(VENVDIR)/bin/activate && \
-		GBTEST_MODE=live pytest -s -m "$(DEFAULT_PYTEST_MARKERS) and not extended" --strict-markers test/unit test/integration/ibm
+		GBTEST_MODE=live pytest -s -m "$(DEFAULT_PYTEST_MARKERS) and not extended" --strict-markers test/unit
 
 .PHONY: test-live-storage
 test-live-storage:

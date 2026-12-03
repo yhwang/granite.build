@@ -249,7 +249,8 @@ step types not listed under `config.steps` (see
 [Per-step-type config defaults](README.md#per-step-type-config-defaults-configstepstype)). A `command`
 step with no `zone` of its own thus lands on the environment's partition, while `hfpull`/`hfpush` listed
 under `config.steps` take their per-type partition. For a real-cluster example, the SLURM/BlueVela
-integration fixtures under `test-data/integration/ibm/buildrunner/skypilot/slurm_bluevela/` run on
+integration fixtures under `test-data/integration/ibm/buildrunner/skypilot/slurm_bluevela/` (in the internal
+repo, granite.build.internal) run on
 BlueVela (reached through its SLURM login nodes) via the `bluevela` environment, whose default partition is `gpu-mid`.
 
 > **Those fixtures use the `bluevela` environment from a remote space.** They resolve

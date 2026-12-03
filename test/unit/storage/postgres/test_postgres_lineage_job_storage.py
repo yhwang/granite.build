@@ -11,7 +11,7 @@ and rejected by postgres -- where the job record is the only record of the
 execution under the ``db`` provider, so a rejected write loses it for good.
 
 The bodies run here against the local test PostgreSQL and, re-exported by
-test/integration/ibm/storage/sql/test_sql_lineage_job_storage.py, against the hosted one.
+granite.build.internal:test/integration/ibm/storage/sql/test_sql_lineage_job_storage.py, against the hosted one.
 """
 
 import uuid as uuid_module
