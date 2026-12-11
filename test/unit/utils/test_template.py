@@ -1,16 +1,4 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 import pytest
 
@@ -54,7 +42,7 @@ class TestFillObjTemplate:
             {
                 "description": "realistic valid output URI",
                 "obj": {
-                    "uri": "lh://{{ space.variables.DEFAULT_LH_ENVIRONMENT }}/{{ space.variables.DEFAULT_LH_NAMESPACE }}/models/{{ space.variables.DEFAULT_LH_MODEL_TABLE }}/gb_tuned_model_{{ run_metadata.targetsteprun_id | short_hash }}_{{ binding.path | path_basename }}",
+                    "uri": "s3://{{ space.variables.DEFAULT_LH_ENVIRONMENT }}/{{ space.variables.DEFAULT_LH_NAMESPACE }}/models/{{ space.variables.DEFAULT_LH_MODEL_TABLE }}/gb_tuned_model_{{ run_metadata.targetsteprun_id | short_hash }}_{{ binding.path | path_basename }}",
                 },
                 "data": {
                     "space": {
@@ -73,13 +61,13 @@ class TestFillObjTemplate:
                 },
                 "strict": True,
                 "expected_obj": {
-                    "uri": "lh://prod/granite_dot_build.public/models/model_shared/gb_tuned_model_zchlki1g_checkpoint-10",
+                    "uri": "s3://prod/granite_dot_build.public/models/model_shared/gb_tuned_model_zchlki1g_checkpoint-10",
                 },
             },
             {
                 "description": "referring to a non-existent space variable DEFAULT_LH_MODEL_TABLE",
                 "obj": {
-                    "uri": "lh://{{ space.variables.DEFAULT_LH_ENVIRONMENT }}/{{ space.variables.DEFAULT_LH_NAMESPACE }}/models/{{ space.variables.DEFAULT_LH_MODEL_TABLE }}/gb_tuned_model_{{ run_metadata.targetsteprun_id | short_hash }}_{{ binding.path | path_basename }}",
+                    "uri": "s3://{{ space.variables.DEFAULT_LH_ENVIRONMENT }}/{{ space.variables.DEFAULT_LH_NAMESPACE }}/models/{{ space.variables.DEFAULT_LH_MODEL_TABLE }}/gb_tuned_model_{{ run_metadata.targetsteprun_id | short_hash }}_{{ binding.path | path_basename }}",
                 },
                 "data": {
                     "space": {
@@ -94,7 +82,7 @@ class TestFillObjTemplate:
                     },
                 },
                 "strict": True,
-                "raises": "failed to use the data to fill the template:\nlh://{{ space.variables.DEFAULT_LH_ENVIRONMENT }}/{{ space.variables.DEFAULT_LH_NAMESPACE }}/models/{{ space.variables.DEFAULT_LH_MODEL_TABLE }}/gb_tuned_model_{{ run_metadata.targetsteprun_id | short_hash }}_{{ binding.path | path_basename }}",
+                "raises": "failed to use the data to fill the template:\ns3://{{ space.variables.DEFAULT_LH_ENVIRONMENT }}/{{ space.variables.DEFAULT_LH_NAMESPACE }}/models/{{ space.variables.DEFAULT_LH_MODEL_TABLE }}/gb_tuned_model_{{ run_metadata.targetsteprun_id | short_hash }}_{{ binding.path | path_basename }}",
                 "raises_inner": "'dict object' has no attribute 'DEFAULT_LH_MODEL_TABLE'",
             },
         ]

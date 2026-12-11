@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 Emulate the Helm merge done by a helm install/template
@@ -22,11 +10,11 @@ helm \
     install \
     gbmzovj1az \
     -f \
-    /app/gbserverworkspace/tmp6f0l_pva/builds/4fb4411a-dc4d-4aa2-a8bd-972945b8603e/targetruns/579d9e02-a991-4db9-85e5-fec8582bfa7f/helm-charts/lhpull/values-default.yaml \
+    /app/gbserverworkspace/tmp6f0l_pva/builds/4fb4411a-dc4d-4aa2-a8bd-972945b8603e/targetruns/579d9e02-a991-4db9-85e5-fec8582bfa7f/helm-charts/hfpull/values-default.yaml \
     -f \
-    /app/gbserverworkspace/tmp6f0l_pva/builds/4fb4411a-dc4d-4aa2-a8bd-972945b8603e/targetruns/579d9e02-a991-4db9-85e5-fec8582bfa7f/helm-charts/lhpull/values.yaml \
+    /app/gbserverworkspace/tmp6f0l_pva/builds/4fb4411a-dc4d-4aa2-a8bd-972945b8603e/targetruns/579d9e02-a991-4db9-85e5-fec8582bfa7f/helm-charts/hfpull/values.yaml \
     -f \
-    /app/gbserverworkspace/tmp6f0l_pva/builds/4fb4411a-dc4d-4aa2-a8bd-972945b8603e/targetruns/579d9e02-a991-4db9-85e5-fec8582bfa7f/helm-charts/lhpull/values-config.yaml \
+    /app/gbserverworkspace/tmp6f0l_pva/builds/4fb4411a-dc4d-4aa2-a8bd-972945b8603e/targetruns/579d9e02-a991-4db9-85e5-fec8582bfa7f/helm-charts/hfpull/values-config.yaml \
     --set \
     run_metadata.launch_id=4afa5690-6a31-46e8-a628-f5bb0e5fbe73 \
     /app/gbserverworkspace/tmp6f0l_pva/builds/4fb4411a-dc4d-4aa2-a8bd-972945b8603e/targetruns/579d9e02-a991-4db9-85e5-fec8582bfa7f/helm-charts/lhpull \

@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 from typing import Optional, Self
 
@@ -51,7 +39,7 @@ class BaseStoredSpaceStorage(BaseItemStorage[StoredSpace], IStoredSpaceStorage):
         super().__init__(**kwargs)
 
     def _get_column_values(self: Self, item: StoredSpace) -> dict:
-        fields_to_include = {"name", "git_repo_uri", "lakehouse_spacename"}
+        fields_to_include = {"name", "git_repo_uri"}
         json = item.model_dump(include=fields_to_include)
         return json
 
@@ -77,6 +65,5 @@ class BaseStoredSpaceStorage(BaseItemStorage[StoredSpace], IStoredSpaceStorage):
         item = StoredSpace(
             name="space_name",
             git_repo_uri="https:///some-repo",
-            lakehouse_namespace="lh_namespace",
         )
         return item

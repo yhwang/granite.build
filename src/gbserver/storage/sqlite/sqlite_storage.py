@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 
 import multiprocessing
@@ -31,8 +19,8 @@ from gbserver.storage.sql.artifact_registry import SQLArtifactRegistry
 from gbserver.storage.sql.build_storage import SQLBuildStorage
 from gbserver.storage.sql.event_storage import SQLEventStorage
 from gbserver.storage.sql.kv_pair_storage import SQLKeyValuePairStorage
+from gbserver.storage.sql.lineage_index_storage import SQLLineageIndexStorage
 from gbserver.storage.sql.lineage_job_storage import SQLLineageJobStorage
-from gbserver.storage.sql.lineage_row_storage import SQLLineageRowStorage
 from gbserver.storage.sql.node_failure_storage import SQLNodeFailureStorage
 from gbserver.storage.sql.space_storage import SQLSpaceStorage
 from gbserver.storage.sql.space_user_storage import SQLSpaceUserStorage
@@ -272,7 +260,7 @@ def _locked_per_attempt(storage, method, *args, retrying=None, **kwargs):
     return attempt()
 
 
-class SqliteLineageRowStorage(SqliteStorageOverrides, SQLLineageRowStorage):
+class SqliteLineageIndexStorage(SqliteStorageOverrides, SQLLineageIndexStorage):
     """Sqlite storage for lineage rows.
 
     The walk's own SQL (grouped edges, self-loops, the jobs touching an artifact)

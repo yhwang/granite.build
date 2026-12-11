@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Tests for projecting walked rows into the API's graph dict.
 
@@ -94,10 +82,10 @@ def edge_pairs(result: dict) -> set:
 
 # Endpoints are normalized URIs -- the node's identity and what the frontend
 # deduplicates by are now the same string.
-A = "lh://prod/ns/tables/a"
-B = "lh://prod/ns/tables/b"
-C = "lh://prod/ns/tables/c"
-D = "lh://prod/ns/tables/d"
+A = "s3://ns/tables/a"
+B = "s3://ns/tables/b"
+C = "s3://ns/tables/c"
+D = "s3://ns/tables/d"
 
 
 class TestBipartiteShape:
@@ -235,7 +223,7 @@ class TestNodeIdentity:
         """It is not guessed from the URI shape.
 
         The blob is the only source for a node's type. Inferring ``table`` from an
-        ``lh://.../tables/...`` path would be a second, silently diverging opinion
+        ``s3://.../tables/...`` path would be a second, silently diverging opinion
         about what an artifact is.
         """
         result = build_graph_dict(graph_of(row("J1", A, B)), root_uri=A)
@@ -330,7 +318,7 @@ class TestTruncation:
 class TestSelfLoopCollapse:
     """In-place rewrites collapse to one node, not one per row.
 
-    Real data made this necessary rather than nice: 30.4% of an imported Lakehouse
+    Real data made this necessary rather than nice: 30.4% of an imported
     graph is self-loops, and one dataset was appended 68,905 times. A run node per row
     produced a 55 MB response describing a single artifact (2.3 KB after this).
 

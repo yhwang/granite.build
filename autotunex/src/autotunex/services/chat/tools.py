@@ -1,4 +1,3 @@
-# Copyright IBM Corp. 2024-2026
 # SPDX-License-Identifier: Apache-2.0
 """The AutoTuneX tool surface — the single source of truth for chat + MCP.
 
@@ -492,7 +491,7 @@ TOOL_LABELS: dict[str, str] = {
 """Friendly, present-continuous status strings shown while a tool runs.
 
 Ported from the 2025 ``chat_service.py``, minus ``get_job_assets`` and
-``list_published_models`` (dropped tools — DMF and RITS asset listing are not
+``list_published_models`` (dropped tools — RITS asset listing is not
 part of this registry).
 """
 

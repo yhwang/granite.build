@@ -1,24 +1,11 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for the bundled ``src/dd_run.py``.
 
 ``make test`` puts ``src/`` on ``PYTHONPATH``, so the runner is imported directly. Its
 pure logic needs no Data Designer install: spec decoding, credential resolution, the
 seed-path override and the checks that run before any work. Cluster-agnostic, Mode 1
-only. A live run of the runner against a real model endpoint is IBM-only, in
-``test/integration/ibm/buildrunner/skypilot/slurm_local/test_data_designer_runner_rits.py``.
+only.
 """
 
 import base64

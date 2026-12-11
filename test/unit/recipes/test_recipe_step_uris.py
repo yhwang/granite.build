@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Every recipe's ``step_uri`` names a step that exists.
 
@@ -34,6 +22,9 @@ import pytest
 
 _REPO = pathlib.Path(__file__).resolve().parents[3]
 _ASSETS = _REPO / "configurations" / "assets"
+# A templated environment's own steps (e.g. skypilot-lsf/steps/), copied beside it
+# when it is rendered into the GB home's assets.
+_TEMPLATES = _REPO / "configurations" / "templates" / "environments"
 _BUILTINS = _REPO / "src" / "gbserver" / "builtins" / "steps"
 _STEP_URI = re.compile(r"step_uri:\s*[\"']?space://steps/([\w./-]+?)[\"']?\s*$", re.M)
 
@@ -46,8 +37,10 @@ def _recipe_step_uris():
 
 def _step_exists(path: str) -> bool:
     """A published step at any environment level, or a gbserver builtin."""
-    return any(_ASSETS.glob(f"**/steps/{path}/step.yaml")) or any(
-        _BUILTINS.glob(f"*/{path}/step.yaml")
+    return (
+        any(_ASSETS.glob(f"**/steps/{path}/step.yaml"))
+        or any(_TEMPLATES.glob(f"*/steps/{path}/step.yaml"))
+        or any(_BUILTINS.glob(f"*/{path}/step.yaml"))
     )
 
 

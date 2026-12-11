@@ -1,16 +1,4 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """The builds this step ships stay consistent with the step contract.
 
@@ -29,19 +17,15 @@ _HERE = Path(__file__).resolve().parent
 _DATA = _HERE.parent / "test-data"
 _TEMPLATE = yaml.safe_load((_HERE.parent / "step-template.yaml").read_text())
 _PARAM_RE = re.compile(r"\$\$\{([A-Z0-9_]+)\}")
-_FIXTURES = ["aws/build.yaml", "slurm-bluevela/build.yaml"]
+_FIXTURES = ["aws/build.yaml", "slurm-templated/build.yaml"]
 BUILDS = ["build.yaml", *_FIXTURES]
 
 
 def _parse_step_owned():
-    """Return the finetune.py flags the template owns, from its Jinja `owned` list.
-
-    The list appears twice (setup and run copies, pinned identical by another
-    test); the first match is used.
-    """
-    text = (_HERE.parent / "step-template.yaml").read_text()
+    """Return the finetune.py flags the step owns, from validate's `owned` list."""
+    text = (_HERE.parent / "macros" / "validate.j2").read_text()
     matches = re.findall(r"\{%-?\s*set owned = \[(.*?)\]\s*-?%\}", text)
-    assert matches, "no `{%- set owned = [...] -%}` line in step-template.yaml"
+    assert matches, "no `{%- set owned = [...] -%}` line in macros/validate.j2"
     return frozenset(re.findall(r'"([a-z_]+)"', matches[0]))
 
 
@@ -126,18 +110,12 @@ def test_single_node(build):
     assert config.get("launcher_config", {}).get("num_nodes", 1) == 1
 
 
-def test_bluevela_fixture_matches_the_environment():
-    repo = _HERE.parents[4]
-    env = yaml.safe_load(
-        (
-            repo
-            / "configurations/assets/environments/skypilot/slurm/bluevela/environment.yaml"
-        ).read_text()
-    )
-    target = _target(_load("slurm-bluevela/build.yaml"))
-    assert target["environment_uri"] == "space://environments/skypilot/slurm/bluevela"
+def test_templated_fixture_asks_for_the_environments_gpu():
+    target = _target(_load("slurm-templated/build.yaml"))
+    assert target["environment_uri"] == "space://home/environments/skypilot-slurm"
     acc = _step(target)["config"]["launcher_config"]["resources"]["accelerators"]
-    assert acc.split(":")[0].lower() == env["config"]["sbatch_options"]["constraint"]
+    # The environment's own GPU model, so it runs on any site's environment.
+    assert acc.startswith("{{ environment.variables.GPU_TYPE }}:"), acc
 
 
 def test_every_referenced_param_is_defined():

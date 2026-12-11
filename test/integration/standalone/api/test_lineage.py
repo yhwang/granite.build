@@ -1,31 +1,24 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
+import os
 from typing import Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Shared by the IBM copy (test/integration/ibm/api/test_lineage.py), which runs
-# these tests on GitHub-token auth against the real WandB lineage service; here
-# they run on apikey auth with the WandB service stubbed out.
+# The test bodies are mixins, run here on apikey auth and on GitHub-token auth
+# (GitHub mocked) with the WandB service stubbed out, and against a real WandB
+# lineage service when GBSERVER_WANDB_API_KEY and GBSERVER_WANDB_BASE_URL are set.
 pytestmark = pytest.mark.standalone
 
 from fastapi import status
-from libgbtest.api.utils import AbstractAPITest, AbstractStandaloneAPITest
+from libgbtest.api.utils import (
+    AbstractAPITest,
+    AbstractMockedGitHubAPITest,
+    AbstractStandaloneAPITest,
+)
 from libgbtest.storage.artifact_storage import ArtifactStorageTestSupport
 from libgbtest.storage.build_storage import BuildStorageTestSupport
 from libgbtest.storage.step_storage import StepStorageTestSupport
@@ -38,7 +31,7 @@ from libgbtest.storage.utils import (
 
 from gbserver.api.lineage import TargetJobStatsResponse
 from gbserver.lineage import jobstats
-from gbserver.types.constants import ENV_VAR_PREFIX
+from gbserver.types.constants import ENV_VAR_PREFIX, GBSERVER_WANDB_API_KEY
 from gbserver.types.status import Status
 
 base_url = "api/v1/lineage"
@@ -490,3 +483,31 @@ class TestLineageAPI(LineageAPITests, AbstractStandaloneAPITest):
         ):
             yield
         jobstats.reset_lineage_store()
+
+
+class TestLineageAPIGitHubAuth(TestLineageAPI, AbstractMockedGitHubAPITest):
+    """Lineage API tests on GitHub-token auth (GitHub mocked), WandB stubbed out."""
+
+
+@pytest.mark.extended
+@pytest.mark.live("lineage")
+# The base URL must be set explicitly too: its built-in default is not a public instance.
+@pytest.mark.skipif(
+    not (GBSERVER_WANDB_API_KEY and os.getenv(f"{ENV_VAR_PREFIX}_WANDB_BASE_URL")),
+    reason="needs a W&B account: set GBSERVER_WANDB_API_KEY and GBSERVER_WANDB_BASE_URL "
+    "(e.g. https://api.wandb.ai), and GBSERVER_WANDB_ENTITY / GBSERVER_WANDB_PROJECT",
+)
+class TestLineageAPIWandB(LineageAPITests, AbstractMockedGitHubAPITest):
+    """Lineage API tests against a real WandB lineage service.
+
+    The W&B settings are read when gbserver is imported, so set them in the
+    environment before pytest starts.
+    """
+
+    def _server_env(self) -> dict[str, str]:
+        """Use the WandB lineage store, talking to the configured W&B instance.
+
+        Returns:
+            The base env, with GBSERVER_LINEAGE_PROVIDER=wandb.
+        """
+        return {**super()._server_env(), f"{ENV_VAR_PREFIX}_LINEAGE_PROVIDER": "wandb"}

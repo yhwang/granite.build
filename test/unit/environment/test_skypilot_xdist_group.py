@@ -1,16 +1,4 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """libgbtest.xdist_groups puts every real-SkyPilot test in one xdist group."""
 
@@ -25,6 +13,8 @@ from libgbtest.kube import KUBE_XDIST_GROUP
 _REPO = pathlib.Path(__file__).resolve().parents[3]
 # An uncommented environment_uri naming a SkyPilot environment.
 _SKYPILOT_ENV = re.compile(r"^\s*environment_uri:\s*\S*environments/skypilot/", re.M)
+# The `ibm` marker (IBM infrastructure), not `ibm_extra` (an optional dependency).
+_IBM_MARK = re.compile(r"\bpytest\.mark\.ibm\b")
 
 
 class _Item:
@@ -105,11 +95,11 @@ def _skypilot_fixture_test_modules() -> set[pathlib.Path]:
 
 
 def test_every_extended_skypilot_build_test_is_grouped():
-    """ibm-marked tests run only in ibm-extended-tests, never in CI, so are skipped."""
+    """ibm-marked tests need IBM infrastructure and never run in CI, so are skipped."""
     modules = [
         m
         for m in _skypilot_fixture_test_modules()
-        if "pytest.mark.ibm" not in m.read_text()
+        if not _IBM_MARK.search(m.read_text())
     ]
     assert len(modules) > 15, modules  # the fixture scan still finds them
     unmarked = [

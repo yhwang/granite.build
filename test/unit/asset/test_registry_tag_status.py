@@ -1,16 +1,4 @@
-# Copyright Granite.Build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """steps/scripts/registry-tag-status.sh: does an image tag exist on its registry?
 
@@ -269,9 +257,9 @@ class TestStoredLogin:
 
     def test_the_stored_password_is_not_on_curls_command_line(self, fakes, tmp_path):
         af = tmp_path / "auth.json"
-        _auth_file(af, "quay.io/org", "u", "s3cr3t")
+        _auth_file(af, "quay.io/org", "u", "s3cr3t-robot-token")
         _status(fakes, FAKE_CHALLENGE="1", REGISTRY_AUTH_FILE=str(af))
-        assert all("s3cr3t" not in c for c in _calls(fakes, "curl"))
+        assert all("s3cr3t-robot-token" not in c for c in _calls(fakes, "curl"))
 
 
 class TestRepository:
@@ -346,6 +334,9 @@ def test_usage_error_is_unknown(fakes):
 
 
 def test_the_password_is_not_on_curls_command_line_for_the_manifest(fakes):
-    _status(fakes, FAKE_CHALLENGE="1", REGISTRY_USER="u", REGISTRY_PASSWORD="pw")
+    # A distinctive password: a short one such as "pw" also matches the random
+    # mktemp directory name that is on the command line (`-D <tmp>/headers`).
+    password = "Pa55-word-NOT-on-argv"
+    _status(fakes, FAKE_CHALLENGE="1", REGISTRY_USER="u", REGISTRY_PASSWORD=password)
     manifest_calls = [c for c in _calls(fakes, "curl") if "/manifests/" in c]
-    assert manifest_calls and all("pw" not in c for c in manifest_calls)
+    assert manifest_calls and all(password not in c for c in manifest_calls)

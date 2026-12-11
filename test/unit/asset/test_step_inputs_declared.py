@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Every published step declares its inputs, and the declarations are pinned (#453).
 
@@ -36,33 +24,46 @@ from gbserver.types.stepconfig import StepConfig
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 ASSETS_DIR = REPO_ROOT / "configurations" / "assets"
+# The templated environments' companion directories carry environment-owned steps
+# (e.g. skypilot-lsf/steps/), copied beside the rendered environment.yaml.
+TEMPLATES_DIR = REPO_ROOT / "configurations" / "templates" / "environments"
 
 _SKY = "environments/skypilot/steps"
-_LSF = "environments/skypilot/lsf/ibm-bluevela/steps"
+_LSF = "templates/skypilot-lsf/steps"
 _AWS = "environments/skypilot/aws/steps"
 
-# step dir (relative to configurations/assets) -> (required, optional). Empty sets are
+# step dir (relative to configurations/assets, or templates/<rel> for one under
+# TEMPLATES_DIR) -> (required, optional). Empty sets are
 # the listed exceptions: each such step.yaml says why in a comment above `inputs:`.
 EXPECTED = {
     # Distillation: not in any tag yet, so the inputs are required outright.
-    f"{_SKY}/distill/tokenizer-align": (
+    f"{_SKY}/train/distill/tokenizer-align": (
         {"teacher", "student"},
         {"chat_template"},
     ),
-    f"{_SKY}/distill/corpus-prep": ({"source_dataset", "tokenizer"}, set()),
-    f"{_SKY}/distill/corpus-pin-check": ({"tokenizer"}, set()),
-    f"{_SKY}/distill/sft": ({"student", "corpus"}, set()),
-    f"{_SKY}/distill/gold": ({"student", "teacher", "corpus"}, {"vllm"}),
-    f"{_SKY}/distill/eval": ({"student"}, {"teacher"}),
-    f"{_SKY}/distill/hf-export": ({"train_output"}, {"expected_tokenizer"}),
-    f"{_SKY}/distill/logit-precompute": (
+    f"{_SKY}/train/distill/data-prep": ({"source_dataset", "tokenizer"}, set()),
+    f"{_SKY}/train/distill/data-validate": ({"tokenizer"}, set()),
+    f"{_SKY}/train/distill/student-sft": ({"student", "corpus"}, set()),
+    f"{_SKY}/train/distill/logit-distill": ({"student", "teacher", "corpus"}, {"vllm"}),
+    f"{_SKY}/train/distill/teacher-divergence": ({"student"}, {"teacher"}),
+    f"{_SKY}/aux/hf-export": ({"train_output"}, {"expected_tokenizer"}),
+    f"{_SKY}/train/distill/teacher-logits": (
         {"corpus", "teacher", "teacher_tokenizer"},
         set(),
     ),
-    f"{_SKY}/distill/vllm-server": ({"model"}, set()),
-    f"{_SKY}/distill/corpus-sources": (set(), set()),  # variable-length sources list
-    f"{_SKY}/distill/gen-smoke": (set(), set()),  # variable-length rungs list
-    f"{_SKY}/distill/probe": (set(), set()),  # diagnostic, literal paths
+    f"{_SKY}/train/distill/student-rollout-generator": ({"model"}, set()),
+    f"{_SKY}/train/distill/data-mixture": (
+        set(),
+        set(),
+    ),  # variable-length sources list
+    f"{_SKY}/train/distill/repetition-check": (
+        set(),
+        set(),
+    ),  # variable-length rungs list
+    f"{_SKY}/train/distill/preflight-check": (
+        set(),
+        set(),
+    ),  # diagnostic, literal paths
     # NeMo-RL training: new, so base_model is required outright; dataset is optional
     # (omit it to use the NeMo-RL config's built-in dataset).
     f"{_SKY}/train/nemo-rl": ({"base_model"}, {"dataset"}),
@@ -72,6 +73,9 @@ EXPECTED = {
     # HF-PEFT SFT: new, so base_model is required outright; dataset is optional
     # (omit it to train on hf_peft_sft_config.dataset_name instead).
     f"{_SKY}/train/hf-peft-sft": ({"base_model"}, {"dataset"}),
+    # fms-hf-tuning: new, so base_model is required outright; dataset is optional
+    # (omit it to train on fms_hf_tuning_config.dataset_name or data_config instead).
+    f"{_SKY}/train/fms-hf-tuning": ({"base_model"}, {"dataset"}),
     # Granite-evals benchmark families: model_path is a config string and recipes
     # bind only ordering-only inputs (names vary by recipe), so no named inputs.
     f"{_SKY}/eval/bfcl": (set(), set()),
@@ -79,7 +83,9 @@ EXPECTED = {
     f"{_SKY}/eval/ifbench": (set(), set()),
     f"{_SKY}/eval/judged": (set(), set()),
     f"{_SKY}/eval/lmeval": (set(), set()),
+    f"{_SKY}/eval/mcpmark": (set(), set()),
     f"{_SKY}/eval/nemoskills": (set(), set()),
+    f"{_SKY}/eval/officeqa": (set(), set()),
     f"{_SKY}/eval/swebench": (set(), set()),
     f"{_SKY}/eval/tau": (set(), set()),
     f"{_SKY}/eval/tbench": (set(), set()),
@@ -87,8 +93,8 @@ EXPECTED = {
     f"{_SKY}/eval/unitxt": ({"model"}, set()),
     # Shipped in v0.3.x: optional during the deprecation window, with the old config
     # key as a fallback.
-    f"{_LSF}/sage-eval": (set(), {"model"}),
-    f"{_LSF}/bfcl-eval": (set(), {"model"}),
+    f"{_SKY}/sage-eval": (set(), {"model"}),
+    f"{_SKY}/bfcl-eval": (set(), {"model"}),
     f"{_LSF}/openinstruct-sft": (set(), {"model"}),
     f"{_LSF}/openinstruct-rl": (set(), {"rm_url", "code_url"}),
     f"{_SKY}/data/dpk": (set(), {"docs"}),
@@ -101,8 +107,8 @@ EXPECTED = {
     "environments/bash/steps/inference": ({"model"}, set()),
     "environments/bash/steps/inference-lora": ({"model"}, {"adapter"}),
     "environments/bash/steps/lora-finetune": ({"model"}, {"dataset"}),
-    "environments/bash/steps/tune/fm-tune": ({"dataset"}, {"base_model"}),
-    f"{_SKY}/tune/fm-tune": ({"dataset"}, {"base_model"}),
+    "environments/bash/steps/train/fm-tune": ({"dataset"}, {"base_model"}),
+    f"{_SKY}/train/fm-tune": ({"dataset"}, {"base_model"}),
     # MergeKit merge: new, so model_1 is required outright; the rest are optional (a recipe
     # may also name Hugging Face models directly, which MergeKit fetches itself).
     f"{_SKY}/merge/mergekit": (
@@ -111,13 +117,13 @@ EXPECTED = {
     ),
     # Exceptions: no named inputs, by design.
     f"{_SKY}/aux/byoc": (set(), set()),  # free-form command, any number of inputs
-    f"{_LSF}/skypilot-teardown": (set(), set()),  # variable-length cluster list
+    f"{_SKY}/skypilot-teardown": (set(), set()),  # variable-length cluster list
     f"{_LSF}/rm-server": (set(), set()),
     f"{_LSF}/code-server": (set(), set()),
     f"{_LSF}/bcb-server": (set(), set()),
-    f"{_LSF}/bfcl-export": (set(), set()),  # ordering-only gate inputs
-    f"{_LSF}/sage-export": (set(), set()),
-    f"{_LSF}/combined-export": (set(), set()),
+    f"{_SKY}/bfcl-export": (set(), set()),  # ordering-only gate inputs
+    f"{_SKY}/sage-export": (set(), set()),
+    f"{_SKY}/combined-export": (set(), set()),
     f"{_SKY}/sage": (set(), set()),
     "environments/skypilot-managed/kubernetes/steps/sage": (set(), set()),
     # AWS evals take the model as an S3 URI mounted by file_mounts.
@@ -137,10 +143,15 @@ EXPECTED = {
     f"{_AWS}/hello": (set(), set()),
 }
 
-STEP_YAMLS = sorted(ASSETS_DIR.glob("**/step.yaml"))
+STEP_YAMLS = sorted(
+    [*ASSETS_DIR.glob("**/step.yaml"), *TEMPLATES_DIR.glob("*/steps/**/step.yaml")]
+)
 
 
 def _rel(step_yaml: pathlib.Path) -> str:
+    """The step dir, relative to ASSETS_DIR, or templates/<rel> under TEMPLATES_DIR."""
+    if step_yaml.is_relative_to(TEMPLATES_DIR):
+        return "templates/" + step_yaml.parent.relative_to(TEMPLATES_DIR).as_posix()
     return step_yaml.parent.relative_to(ASSETS_DIR).as_posix()
 
 

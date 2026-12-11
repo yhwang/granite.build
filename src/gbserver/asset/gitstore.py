@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Access assets in local/remote git repos."""
 
@@ -25,6 +13,7 @@ from git import Repo
 from gbcommon.uri.git import GitURI
 from gbcommon.uri.uri import URI
 from gbserver.asset.assetstore import Assetstore
+from gbserver.utils.git_auth import SECRET_TOKEN_PREFIX, host_slug
 from gbserver.utils.git_retry import git_clone_retry
 from gbserver.utils.logger import get_logger
 
@@ -47,14 +36,9 @@ class Gitstore(Assetstore):
         based on the scheme.
         """
         if uri.scheme == "git+https":  # type: ignore[attr-defined]
-            token_key = (
-                self.config.config["token_secretname"]
-                if self.config
-                and isinstance(self.config.config, dict)
-                and "token_secretname" in self.config.config
-                else "GITHUB_PAT_TUNING"
-            )
-            return {"token_secretname": token_key}
+            # The per-host secret GitURI clones with (see git_auth).
+            slug = host_slug(uri.hostname)  # type: ignore[attr-defined]
+            return {"token_secretname": SECRET_TOKEN_PREFIX + slug} if slug else {}
 
         if uri.scheme == "git+ssh":  # type: ignore[attr-defined]
             ssh_key_key = (
@@ -83,6 +67,8 @@ class Gitstore(Assetstore):
             secret_name = metadata.get("ssh_key_secretname")
         else:
             raise ValueError(f"Unsupported URI scheme: {uri.scheme}")
+        if not secret_name:
+            return None  # type: ignore[return-value]
 
         secret = self.secrets.get(secret_name) if self.secrets else None
         if secret is None:
@@ -168,27 +154,3 @@ class Gitstore(Assetstore):
     #     if env:
     #         return Repo.clone_from(repo_url, dest, env=env, **clone_kwargs)
     #     return Repo.clone_from(repo_url, dest, **clone_kwargs)
-
-
-# Below lines can be removed after PR approval - this is intended for testing purposes
-
-# uri_str = "git+ssh://github.ibm.com/granite-dot-build/gbspace-tuning.git"
-# git_uri = GitURI.parse(uri_str)
-
-# Load  SSH key from ~/.ssh/id_ed25519
-# ssh_key_path = Path.home() / ".ssh/id_ed25519"
-# with open(ssh_key_path, "r") as f:
-#     test_ssh_key = f.read()
-
-# secrets = {"GIT_SSH_KEY": test_ssh_key}
-
-# # Create Gitstore
-# store = Gitstore(git_uri, secrets=secrets)
-# resolved_token = store._resolve_secret(git_uri)
-# print("Resolved secret:", resolved_token)
-# # Destination path
-# dest = "/tmp/test-git-ssh"
-
-# print("Cloning via SSH into", dest)
-# repo = store.pull(git_uri,dest=dest)
-# print("Repo cloned successfully:", repo)

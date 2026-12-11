@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Write-then-read tests for the lineage index, from a real build.
 
@@ -31,11 +19,10 @@ from datetime import datetime, timezone
 import pytest
 from libgbtest.lineage.lineage import AbstractLineageTablesTest
 
-from gbcommon.uri.lh import LhURI
 from gbserver.lineage.attributes import origin_id
 from gbserver.lineage.db_jobstats import DBLineageStore
 from gbserver.lineage.db_service import DBLineageService
-from gbserver.lineage.row_indexing import LineageRowIndexer
+from gbserver.lineage.index_writer import LineageIndexWriter
 from gbserver.lineage.uri_normalize import normalize_uri
 from gbserver.storage.artifact_registration import ArtifactRegistration
 from gbserver.storage.stored_build import StoredBuild
@@ -77,7 +64,7 @@ def add_table(storage, table: str) -> ArtifactRegistration:
     artifact = ArtifactRegistration(
         uuid=str(uuid_module.uuid4()),
         type=ArtifactType.TABLE,
-        uri=LhURI.get_table_uri(table_name=table, namespace="ns"),
+        uri=f"s3://ns/tables/{table}",
         space_name=SPACE,
         username=USER,
         name=table,
@@ -90,12 +77,7 @@ def add_model(storage, build, target_uuid, label: str) -> ArtifactRegistration:
     artifact = ArtifactRegistration(
         uuid=str(uuid_module.uuid4()),
         type=ArtifactType.MODEL,
-        uri=LhURI.get_model_uri(
-            table_name="mdl_tbl",
-            model_label=label,
-            model_revision="v1",
-            namespace="ns",
-        ),
+        uri=f"s3://ns/models/mdl_tbl/{label}/v1",
         space_name=SPACE,
         username=USER,
         name=label,
@@ -130,7 +112,7 @@ def all_rows(storage) -> list:
     granite.build's own concept and empty on every imported row. These fixtures
     write one build, so the whole table IS that build's rows.
     """
-    return [row for page in storage.lineage_row_storage.get_paged() for row in page]
+    return [row for page in storage.lineage_index_storage.get_paged() for row in page]
 
 
 def all_jobs(storage) -> list:
@@ -151,7 +133,7 @@ def record_and_index(storage, *args, **kwargs):
     """
     sink = DBLineageStore(job_storage=storage.lineage_job_storage)
     sink.add_jobstats_for_build(storage, *args, **kwargs)
-    indexer = LineageRowIndexer(storage=storage.lineage_row_storage)
+    indexer = LineageIndexWriter(storage=storage.lineage_index_storage)
     for page in storage.lineage_job_storage.get_paged():
         indexer.index_job_records(list(page))
     return sink
@@ -173,7 +155,7 @@ class TestOneHop(_RoundtripTest):
             outputs={"model": [self.model.uuid]},
         )
         self.sink = DBLineageStore(job_storage=storage.lineage_job_storage)
-        self.service = DBLineageService(storage=storage.lineage_row_storage)
+        self.service = DBLineageService(storage=storage.lineage_index_storage)
 
     def record(self, storage, *args, **kwargs):
         """Record and index, so assertions can read either table."""
@@ -270,9 +252,9 @@ class TestOneHop(_RoundtripTest):
 
     def test_a_valid_uri_with_no_rows_is_an_empty_graph(self, storage):
         self.record(storage, self.build.uuid)
-        graph = self.service.query_graph(uri="lh://prod/ns/tables/absent")
+        graph = self.service.query_graph(uri="s3://ns/tables/absent")
         assert graph is not None
-        assert artifact_ids(graph) == {"lh://prod/ns/tables/absent"}
+        assert artifact_ids(graph) == {"s3://ns/tables/absent"}
 
 
 class TestFanOutRows(_RoundtripTest):
@@ -325,7 +307,7 @@ class TestFanOutRows(_RoundtripTest):
 
         record_and_index(storage, build.uuid)
 
-        service = DBLineageService(storage=storage.lineage_row_storage)
+        service = DBLineageService(storage=storage.lineage_index_storage)
         graph = service.query_graph(uri=out_a.uri, direction="upstream")
         runs = [n for n in graph["nodes"] if n["node_type"] == "run"]
         assert len(runs) == 1
@@ -358,7 +340,7 @@ class TestChainAcrossBuilds(_RoundtripTest):
         record_and_index(storage, build1.uuid)
         record_and_index(storage, build2.uuid)
 
-        service = DBLineageService(storage=storage.lineage_row_storage)
+        service = DBLineageService(storage=storage.lineage_index_storage)
         graph = service.query_graph(uri=raw.uri, direction="downstream", max_depth=10)
         assert artifact_ids(graph) >= {
             normalize_uri(raw.uri),

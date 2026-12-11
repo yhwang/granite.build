@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """The deprecated config-key fallback of the steps shipped in v0.3.x (#453).
 
@@ -33,7 +21,17 @@ import yaml
 from gbserver.utils.template import fill_template
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
-LSF = REPO_ROOT / "configurations/assets/environments/skypilot/lsf/ibm-bluevela/steps"
+SKYPILOT = REPO_ROOT / "configurations/assets/environments/skypilot"
+# The BlueVela LSF environment is pluggable (space://home/environments/skypilot-lsf).
+LSF = REPO_ROOT / "configurations/templates/environments/skypilot-lsf/steps"
+# The evals are shared by every SkyPilot env (#664); the openinstruct steps are LSF's.
+SHARED = SKYPILOT / "steps"
+
+
+def _step_yaml(step: str) -> pathlib.Path:
+    shared = SHARED / step / "step.yaml"
+    return shared if shared.is_file() else LSF / step / "step.yaml"
+
 
 # (step, config section, config key, input, binding field, shell variable)
 CASES = [
@@ -61,7 +59,7 @@ IDS = [f"{c[0]}:{c[3]}" for c in CASES]
 
 
 def _render(step, section, key, value, bindings):
-    raw = yaml.safe_load((LSF / step / "step.yaml").read_text(encoding="utf-8"))
+    raw = yaml.safe_load(_step_yaml(step).read_text(encoding="utf-8"))
     (launcher,) = raw["environment_configs"]["Skypilot"]["launchers"].values()
     config = dict(raw["config"])
     config[section] = dict(config[section], **{key: value})
@@ -83,7 +81,7 @@ def _assigned(rendered, var):
 
 @pytest.mark.parametrize("step,section,key,inp,field,var", CASES, ids=IDS)
 def test_the_input_is_declared_optional(step, section, key, inp, field, var):
-    raw = yaml.safe_load((LSF / step / "step.yaml").read_text(encoding="utf-8"))
+    raw = yaml.safe_load(_step_yaml(step).read_text(encoding="utf-8"))
     assert inp in raw["inputs"]["optional"]
     assert raw["inputs"]["allow_unknown"] is True
 

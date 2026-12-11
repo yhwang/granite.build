@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Integration tests for Docker environment — require a Docker/Podman daemon."""
 
 import asyncio
@@ -6,8 +8,6 @@ from pathlib import Path
 
 import pytest
 from libgbtest.docker_images import ci_docker_image
-
-# pytestmark = pytest.mark.ibm
 
 pytestmark = pytest.mark.docker_required
 

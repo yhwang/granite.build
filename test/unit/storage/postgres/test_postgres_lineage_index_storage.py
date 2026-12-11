@@ -1,24 +1,12 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
-"""``gb_lineage_index`` (SQLLineageRowStorage) tests against PostgreSQL.
+"""``gb_lineage_index`` (SQLLineageIndexStorage) tests against PostgreSQL.
 
 The backend-agnostic bodies live in test/libgbtest/storage/lineage_index_storage.py;
 re-running them here is what proves the two backends agree.
-``SqliteLineageRowStorage`` is ``SqliteStorageOverrides + SQLLineageRowStorage``, so
+``SqliteLineageIndexStorage`` is ``SqliteStorageOverrides + SQLLineageIndexStorage``, so
 everything the overrides touch -- connection specs, DDL dialect, index
 introspection -- is untested on postgres until it runs here.
 
@@ -35,8 +23,8 @@ What only postgres can prove, and so is written here:
 - **The ``""`` terminal sentinel, not NULL,** under a dialect strict about
   ``NULL != NULL``.
 
-The bodies run here against the local test PostgreSQL and, re-exported by
-test/integration/ibm/storage/sql/test_sql_lineage_index_storage.py, against the hosted one.
+The bodies are a mixin, run here against the local test PostgreSQL; another
+suite can run them against another PostgreSQL by subclassing it.
 """
 
 import re
@@ -49,7 +37,7 @@ from libgbtest.storage.postgres_storage import PostgresStorageTestMixin
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from gbserver.storage.sql.lineage_row_storage import SQLLineageRowStorage
+from gbserver.storage.sql.lineage_index_storage import SQLLineageIndexStorage
 from gbserver.storage.stored_lineage_row import TERMINAL
 
 pytestmark = LOCAL_POSTGRES_TEST_MARKS
@@ -58,11 +46,11 @@ pytestmark = LOCAL_POSTGRES_TEST_MARKS
 class SQLLineageIndexStorageTests(
     PostgresStorageTestMixin, BaseLineageIndexStorageTest
 ):
-    """``gb_lineage_index`` tests, shared with the IBM copy (see TestSQLLineageIndexStorage below)."""
+    """``gb_lineage_index`` tests, as a mixin (see TestSQLLineageIndexStorage below)."""
 
-    def _get_tested_storage(self) -> SQLLineageRowStorage:
+    def _get_tested_storage(self) -> SQLLineageIndexStorage:
         storage = super()._get_tested_storage()
-        assert isinstance(storage, SQLLineageRowStorage)
+        assert isinstance(storage, SQLLineageIndexStorage)
         return storage
 
     def _schema(self) -> Optional[str]:
@@ -185,7 +173,7 @@ class SQLLineageIndexStorageTests(
         # base class's teardown never sees, and drop it here.
         table = self._get_tested_storage().table_name[:-2] + "_x"
         assert len(f"uq_{table}_job_id_input_output") > 63, table
-        storage = self._get_storage_factory().create_lineage_row_storage(
+        storage = self._get_storage_factory().create_lineage_index_storage(
             table_name=table
         )
         try:

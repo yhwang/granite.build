@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """SkyPilot managed jobs environment backend.
 
 Manages build step execution using SkyPilot's managed jobs controller
@@ -51,7 +53,7 @@ def _download_logs_with_retry(cluster_name: str, job_name: str):
 
 
 from gbserver.environment._skypilot_metadata import (
-    apply_slurm_comment_override,
+    merge_slurm_sbatch_options,
     normalize_run_metadata,
     task_metadata_labels,
     tracking_metadata,
@@ -66,6 +68,7 @@ from gbserver.environment._skypilot_ssh import (
 # Shared file_mounts builder — keeps the unmanaged and managed launchers in sync
 # (relative-source resolution against the step.yaml dir, bucket sub-path handling).
 from gbserver.environment.skypilot import (
+    SkypilotLaunchConfigCheck,
     _abort_shielded_request,
     _build_skypilot_mounts,
     _get_step_skypilot_config,
@@ -78,7 +81,7 @@ from gbserver.environment.skypilot import (
 )
 
 
-class Skypilot_managed(Environment):
+class Skypilot_managed(SkypilotLaunchConfigCheck, Environment):
     """SkyPilot environment — managed jobs with in-cluster controller."""
 
     def __init__(
@@ -95,6 +98,16 @@ class Skypilot_managed(Environment):
             secrets=secrets,
             **kwargs,
         )
+        if (self.config.config if self.config else {}).get("kube_configs"):
+            # The jobs controller is shared by all of the user's managed jobs,
+            # and gets its kubeconfig uploaded when provisioned: an instance's
+            # secret credentials would stay on it for other spaces' jobs.
+            raise ValueError(
+                f"environment '{self.config.name if self.config else ''}': "
+                "kube_configs is not supported for Skypilot_managed (the shared "
+                "jobs controller would keep the credentials); use the Skypilot "
+                "environment type"
+            )
 
     def _get_cloud(self: Self) -> str:
         if self.config is None:
@@ -200,7 +213,7 @@ class Skypilot_managed(Environment):
             # sjob/squeue/sacct). Safe to set unconditionally: only the SLURM
             # backend reads it; the slurm section is inert on k8s/cloud/LSF.
             tracked = tracking_metadata(run_metadata, kwargs)
-            apply_slurm_comment_override(cluster_config_overrides, tracked)
+            merge_slurm_sbatch_options(cluster_config_overrides, {}, tracked)
 
             image_id = build_launcher_config.get("image_id") or launcher_config.get(
                 "image_id"

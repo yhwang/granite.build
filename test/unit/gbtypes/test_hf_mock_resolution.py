@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Regression tests for how GBTEST_MOCK_HF is resolved at session start.
 
 These run pytest in a subprocess because the behavior under test lives in
@@ -43,7 +45,7 @@ def _resolved_is_hf_mocked(env_overrides: dict[str, str | None]) -> bool:
         env_overrides: env vars to set; a None value removes the variable.
     """
     env = dict(os.environ)
-    env["GB_ENVIRONMENT"] = "STANDALONE"
+    env["GBSERVER_MODE"] = "standalone"
     for key, value in env_overrides.items():
         if value is None:
             env.pop(key, None)

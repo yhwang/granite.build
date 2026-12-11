@@ -1,4 +1,7 @@
 #!/bin/bash
+
+# SPDX-License-Identifier: Apache-2.0
+
 # End-to-end demo: TRL fine-tuning + unitxt evaluation via SkyPilot on SLURM
 #
 # Quick start:
@@ -44,10 +47,14 @@ PORT=${GBSERVER_PORT:-8080}
 SPACE_DIR="test-data/standalone-environments"
 API="http://127.0.0.1:${PORT}/api/v1"
 LOG_FILE="/tmp/gbserver-slurm-demo-$(date +%Y%m%d-%H%M%S).log"
-export GB_ENVIRONMENT=STANDALONE
 export GBSERVER_HOST="http://127.0.0.1:${PORT}"
 export AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-gbadmin}"
 export AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-gbadmin}"
+# The demo space's env secret manager serves GBSERVER_SECRET_<NAME> as secret
+# <NAME>; its cos store names COS_ACCESS_KEY_ID / COS_SECRET_ACCESS_KEY, which
+# the s3push step receives as AWS_* launcher envs.
+export GBSERVER_SECRET_COS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID}"
+export GBSERVER_SECRET_COS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY}"
 
 # Colors
 GREEN='\033[0;32m'
@@ -87,6 +94,12 @@ if ! ssh -i ~/.ssh/slurm_docker_key -p "${SLURM_SSH_PORT:-2222}" \
     exit 1
 fi
 ok "SLURM cluster is running"
+
+# `sky check` starts the SkyPilot API server when none is running. Point it at
+# gbserver's plugins config first, or the demo's builds refuse that server (#937).
+# shellcheck source=scripts/sky-plugins.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sky-plugins.sh"
+gb_sky_plugins_env
 
 if ! sky check slurm 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -q "Slurm.*enabled"; then
     echo "ERROR: SkyPilot does not see SLURM."

@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 Storing submitted builds in persistent storage.
@@ -158,8 +146,8 @@ class StoredBuild(BaseStoredItem, TaggedItem):
     def get_pr_info(self: Self) -> Tuple[str, str, str]:
         """
         Gathers PR info from source_uri
-        Example: https://github.ibm.com/granite-dot-build/gb-test/pull/11
-        will return ("granite-dot-build", "gb-test", "11")
+        Example: https://github.example.com/my-org/gb-test/pull/11
+        will return ("my-org", "gb-test", "11")
 
         Returns (owner, repo, pr_id)
         """

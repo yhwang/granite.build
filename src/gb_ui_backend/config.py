@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Central configuration — all env vars for the analytics service."""
 
 from __future__ import annotations
@@ -9,7 +11,7 @@ from functools import lru_cache
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from gbcommon.types.gbenvconfig import parse_boolean
+from gbcommon.utils.env import parse_boolean
 
 # Default SQLite filename for the analytics database.
 # Stored in ~/.granite.build/ alongside gbserver's llmb-server.db.

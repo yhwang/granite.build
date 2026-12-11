@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Decompose a job into flat lineage rows.
 
@@ -28,7 +16,7 @@ both, so the pairing is never a true cartesian product.
 
 This is deliberately generic -- the input is a plain dict, not a granite.build
 type -- because the same function serves the build sink and the future importers
-of Lakehouse/dmf-ng/W&B lineage. Nothing here imports storage or granite.build
+of importer/W&B lineage. Nothing here imports storage or granite.build
 models.
 
 An endpoint is the artifact's **normalized URI**, so a producer only has to record
@@ -66,10 +54,10 @@ JOB_METADATA_KEYS = (
     "execution_stats",
     "job_output_stats",
     "source_code_details",
-    # The originating endpoint records, when a source carries them. Lakehouse's
+    # The originating endpoint records, when a source carries them. An importer's
     # dmf.lineage keeps each endpoint as a struct whose snapshot_id, path and
     # extra fields have no column in gb_lineage_index; carrying them here is the only
-    # way they survive, and they are not recoverable once Lakehouse is off.
+    # way they survive, and they are not recoverable once the source is off.
     # Absent from every other source, so nothing else is affected.
     "source_object",
     "target_object",
@@ -156,9 +144,9 @@ def _artifact_uri(artifact: Optional[dict]) -> str:
     """Read an artifact dict's real URI.
 
     The URI is carried, not re-derived, because a canonical identifier encodes
-    only type, namespace, name, table and revision -- never the scheme. ``lh://``
-    happens to be reconstructible from those pieces; ``hf://`` and ``s3://`` are
-    not, so losing the URI here loses it for good.
+    only type, namespace, name, table and revision -- never the scheme.
+    ``hf://`` and ``s3://`` cannot be reconstructed from those pieces, so losing
+    the URI here loses it for good.
 
     Three keys are tried because the producers disagree on shape and all three are
     real. ``_artifact_to_lineage_entry`` sets a top-level ``uri`` *and* mirrors the

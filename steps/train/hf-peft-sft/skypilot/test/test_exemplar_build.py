@@ -1,16 +1,4 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Every build.yaml the step ships stays inside the step contract.
 
@@ -28,12 +16,13 @@ import yaml
 _HERE = Path(__file__).resolve().parent
 _DATA = _HERE.parent / "test-data"
 _TEMPLATE_TEXT = (_HERE.parent / "step-template.yaml").read_text()
+_VALIDATE_TEXT = (_HERE.parent / "macros" / "validate.j2").read_text()
 _DEFAULTS = yaml.safe_load(_TEMPLATE_TEXT)["config"]["hf_peft_sft_config"]
 _PARAM_RE = re.compile(r"\$\$\{([A-Z0-9_]+)\}")
-BUILDS = ["build.yaml", "aws/build.yaml", "slurm-bluevela/build.yaml"]
+BUILDS = ["build.yaml", "aws/build.yaml", "slurm-templated/build.yaml"]
 _OWNED = frozenset(
     re.findall(
-        r'"([a-z_0-9]+)"', re.findall(r"set owned = \[(.*?)\]", _TEMPLATE_TEXT)[0]
+        r'"([a-z_0-9]+)"', re.findall(r"set owned = \[(.*?)\]", _VALIDATE_TEXT)[0]
     )
 )
 
@@ -135,13 +124,13 @@ def test_fixtures_cover_every_method_and_sharding_mode():
     }
 
 
-def test_bluevela_fixture_stages_a_small_base_model():
+def test_templated_fixture_stages_a_small_base_model():
     # BlueVela's hfpull runs in the cpu partition's 1 GiB cgroup (gbserver drops
     # compute_config memory on slurm) and downloads the whole repo with parallel
     # workers. SmolLM2-135M-Instruct also ships 1.7 GB of onnx exports and is
     # OOM-killed there (probe jobs 563715/563716); the base repo is 272 MB. The
     # Instruct chat template is cloned at train time instead (same vocab).
-    for target in _targets("slurm-bluevela/build.yaml"):
+    for target in _targets("slurm-templated/build.yaml"):
         assert (
             target["inputs"]["base_model"]["uri"] == "hf:///HuggingFaceTB/SmolLM2-135M"
         )
@@ -152,22 +141,12 @@ def test_bluevela_fixture_stages_a_small_base_model():
         )
 
 
-def test_bluevela_fixture_matches_the_environment():
-    repo = _HERE.parents[4]
-    env = yaml.safe_load(
-        (
-            repo
-            / "configurations/assets/environments/skypilot/slurm/bluevela/environment.yaml"
-        ).read_text()
-    )
-    for target in _targets("slurm-bluevela/build.yaml"):
-        assert (
-            target["environment_uri"] == "space://environments/skypilot/slurm/bluevela"
-        )
+def test_templated_fixture_asks_for_the_environments_gpu():
+    for target in _targets("slurm-templated/build.yaml"):
+        assert target["environment_uri"] == "space://home/environments/skypilot-slurm"
         acc = _step(target)["config"]["launcher_config"]["resources"]["accelerators"]
-        assert (
-            acc.split(":")[0].lower() == env["config"]["sbatch_options"]["constraint"]
-        )
+        # The environment's own GPU model, so it runs on any site's environment.
+        assert acc.startswith("{{ environment.variables.GPU_TYPE }}:"), acc
 
 
 def test_every_referenced_param_is_defined():

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 from libgbtest.local_postgres import LOCAL_POSTGRES_TEST_MARKS
 from libgbtest.storage.build_storage import (
     BaseBuildStorageTest,
@@ -13,15 +15,14 @@ from gbserver.storage.build_storage import (
 
 # from gbserver.storage import build_storage as xyz_build_storage
 
-# The test bodies are mixins (SQL*Tests) shared with the IBM copy in
-# test/integration/ibm/storage/sql/test_sql_build_storage.py,
-# which runs them against the hosted PostgreSQL; here they run against the
-# local test PostgreSQL.
+# The test bodies are mixins (SQL*Tests), so another suite can run them against
+# another PostgreSQL by subclassing them; here they run against the local test
+# PostgreSQL.
 pytestmark = LOCAL_POSTGRES_TEST_MARKS
 
 
 class SQLBuildStorageTests(PostgresStorageTestMixin, BaseBuildStorageTest):
-    """SQLBuildStorage tests, shared with the IBM copy (see TestSQLBuildStorage below)."""
+    """SQLBuildStorage tests, as a mixin (see TestSQLBuildStorage below)."""
 
     def test_tags_column_addition(self):
 

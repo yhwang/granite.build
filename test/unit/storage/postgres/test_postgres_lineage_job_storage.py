@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """``gb_lineage_job`` (SQLLineageJobStorage) tests against PostgreSQL.
 
@@ -22,8 +10,8 @@ SQLite ignores VARCHAR lengths, so a value too long for a column is stored there
 and rejected by postgres -- where the job record is the only record of the
 execution under the ``db`` provider, so a rejected write loses it for good.
 
-The bodies run here against the local test PostgreSQL and, re-exported by
-test/integration/ibm/storage/sql/test_sql_lineage_job_storage.py, against the hosted one.
+The bodies are a mixin, run here against the local test PostgreSQL; another
+suite can run them against another PostgreSQL by subclassing it.
 """
 
 import uuid as uuid_module
@@ -53,7 +41,7 @@ _REALISTIC_TAGS = [
 
 
 class SQLLineageJobStorageTests(PostgresStorageTestMixin, BaseLineageJobStorageTest):
-    """``gb_lineage_job`` tests, shared with the IBM copy (see TestSQLLineageJobStorage below)."""
+    """``gb_lineage_job`` tests, as a mixin (see TestSQLLineageJobStorage below)."""
 
     def _tags_type(self, storage) -> str:
         with storage._engine.connect() as connection:

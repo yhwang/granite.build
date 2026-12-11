@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Guard the gb CLI's startup cost.
 
@@ -49,8 +37,8 @@ HEAVY_PACKAGES = [
 
 # Optional dependencies that may be absent: an eager ``try: import`` of one is
 # silent when it's missing, so the probe records import *attempts* to catch it
-# either way. lakehouse (dmf-lib) alone costs over a second (pandas, numpy).
-OPTIONAL_PACKAGES = ["lakehouse"]
+# either way.
+OPTIONAL_PACKAGES = []
 
 COMMANDS_DIR = Path(__file__).parents[3] / "src" / "gbcli" / "commands"
 

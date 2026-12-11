@@ -1,16 +1,4 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """DPK tokenization with in-step validation in a pod on skypilot/kubernetes.
 
@@ -53,6 +41,7 @@ from libgbtest.kube import (
     kind_cluster_reachable,
     kind_skip_reason,
 )
+from libgbtest.live_env import requires_env
 
 pytestmark = pytest.mark.skypilot_integration
 
@@ -60,6 +49,7 @@ pytestmark = pytest.mark.skypilot_integration
 @KUBE_XDIST_GROUP
 @extended_testing_only
 @pytest.mark.skipif(not kind_cluster_reachable(), reason=kind_skip_reason())
+@requires_env("HF_TOKEN")
 class TestSkypilotKubeDpkTok(HfPushCleanupMixin, AbstractYamlBuildRunnerTest):
     """dpk step: tokenization with in-step validation, end to end in a kube pod."""
 

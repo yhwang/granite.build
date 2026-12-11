@@ -82,9 +82,11 @@ editing the released asset in place. To start a new step, see
 Promotion is deliberately narrow. `make publish-step` (and the `make space` render it
 builds on) does five things and no more:
 
-1. **Renders one token.** `step-template.yaml` → `step.yaml` substituting only the
-   literal `${IMAGE_REF}` (empty for public-image steps); all runtime Jinja `{{ … }}`
-   and shell `${VAR}` pass through verbatim.
+1. **Renders the template.** `step-template.yaml` → `step.yaml`: each
+   `{#- gb-include <path> -#}` line is replaced by the file it names (see
+   [Sharing Jinja between templates](#sharing-jinja-between-templates-gb-include)),
+   then the literal `${IMAGE_REF}` is substituted (empty for public-image steps); all
+   runtime Jinja `{{ … }}` and shell `${VAR}` pass through verbatim.
 2. **Copies `src/` and the step's `.gbignore`** into the released step.
 3. **Publishes `USAGE.md` as `README.md`** beside the released `step.yaml`, so the
    step ships user docs (the authoring `README.md` is dev-oriented and is *not*
@@ -133,8 +135,8 @@ generates the skeleton of a new step in this framework. In Claude Code, run
 It asks two rounds of questions, skipping any your request already answers:
 
 1. **What the step is:** its name, its category, and comma-separated lists of input
-   and output names. The category is `eval`, `train`, `tune`, `data`, `aux`, or one you
-   type, and it becomes the directory under `steps/`: the step lands at
+   and output names. The category (for example `eval`, `train`, `data`, `aux`, or
+   one you type) becomes the directory under `steps/`: the step lands at
    `steps/<category>/<name>/<env>/` and is referenced as
    `space://steps/<category>/<name>` (see [Nested steps](#nested-steps)).
 2. **Where it runs:** the environment (`skypilot`, `docker` or `bash`), a public or
@@ -176,7 +178,7 @@ The build tests can't pass until `run.sh` prints the artifact marker (see
 
 **Existing steps.** Every step sits under a category (`steps/data/dpk`, the
 `steps/eval/<family>` granite-evals steps, `steps/eval/eval-example`, `steps/aux/byoc`,
-the `steps/distill/*` steps). A single-level `steps/<name>/<env>/` step is still supported,
+the `steps/train/distill/*` steps). A single-level `steps/<name>/<env>/` step is still supported,
 but none ship today.
 
 ## Layout of a step/environment directory
@@ -258,10 +260,10 @@ and fixtures under `test-data/steps/`) — see the publish sections below.
 ### Nested steps
 
 A step directory need not sit exactly one level under `steps/`. You can group
-related steps in sub-directories — e.g. `steps/distill/foo/skypilot/` — and the
+related steps in sub-directories — e.g. `steps/train/distill/foo/skypilot/` — and the
 nesting is **preserved end-to-end**. The step's identity is its path relative to
 the enclosing `steps/` ancestor, minus the trailing `<env>` segment (the
-auto-derived `STEP_PATH`): `steps/distill/foo/skypilot` → `STEP_PATH = distill/foo`.
+auto-derived `STEP_PATH`): `steps/train/distill/foo/skypilot` → `STEP_PATH = train/distill/foo`.
 A flat step `steps/foo/skypilot` has `STEP_PATH = foo`, identical to `STEP_NAME`, so
 flat steps publish byte-for-byte as before.
 
@@ -285,6 +287,14 @@ then:
 The same layout groups steps by category: `steps/eval/eval-example/skypilot` is the
 `eval-example` step in the `eval` category (`STEP_PATH = eval/eval-example`, URI
 `space://steps/eval/eval-example`).
+
+Nesting can go a level deeper to group a collection inside a category:
+`steps/train/distill/logit-distill/skypilot` is the `logit-distill` step of the
+distillation collection in the `train` category (`STEP_PATH = train/distill/logit-distill`,
+URI `space://steps/train/distill/logit-distill`), and its Makefile includes
+`../../../../common.mk`. The leaf (`logit-distill`) is still the step's type identity, so
+choose a leaf that reads on its own: it is what cluster job names and the environment's
+per-step `config.steps.<leaf>` overrides see.
 
 The resolver binds that URI by **longest matching prefix**: the step name is the
 longest `steps/`-relative prefix of the URI whose directory holds a `step.yaml`, and
@@ -381,20 +391,17 @@ Defined once in [`common.mk`](common.mk) and shared by every step:
   with `OSError: [Errno 9] Bad file descriptor`. A single-launch test survives by luck, so
   the failure appears only in multi-target fixtures and looks intermittent.
   Step tests get the repo's [`test/conftest.py`](../test/conftest.py) through
-  [`steps/conftest.py`](conftest.py), which registers it as a plugin. So
-  `GBTEST_SPS_IBMCLOUD_API_KEY` loads `IBM_CLOUD_API_KEY`, `HF_TOKEN` and the other test
-  secrets from SPS, exactly as for the repo suites (needs `make ibm-venv`), and the same
-  env-restore and mock fixtures apply. Unlike the repo suites, `ibm`-marked step tests
-  are not required to have IBM credentials: a test that needs one checks for it itself.
-  Their published copies under `test/steps/` are: they run under `test/conftest.py`'s
-  own check, which needs `IBM_CLOUD_API_KEY` and a GitHub token for `ibm` tests.
-  `make ibm-extended-tests`, the suite that selects them, gets both from
-  `GBTEST_SPS_IBMCLOUD_API_KEY`.
-  `make test` also defaults `GB_ENVIRONMENT=STANDALONE` (unset, gbserver defaults to
-  PROD and the build-test base refuses to run) and `GBTEST_STANDALONE_ENVIRONMENT=STAGING`
-  (sends an `hf://` push to the staging resource group), each only if you haven't set
-  it. A `GB_ENVIRONMENT=STAGING` left in your shell sends the test to the hosted staging
-  database instead, so unset it for step tests.
+  [`steps/conftest.py`](conftest.py), which registers it as a plugin. So they take
+  `HF_TOKEN` and the other test secrets from the environment, `.env.test` or a
+  `pytest_gbtest_load_test_env` plugin, exactly as the repo suites do (see
+  [Live test secrets](../docs/testing/README.md#live-test-secrets)), and the same
+  env-restore and mock fixtures apply. A test that needs a secret declares it with
+  `@requires_env(...)` (`libgbtest.live_env`) or its own `skipif`, and skips without it.
+  `make test` also defaults `GBTEST_STANDALONE_ENVIRONMENT=STAGING` (sends an `hf://`
+  push to the staging resource group) if you haven't set it. Step tests run as a
+  standalone server by default; a `GBSERVER_MODE=shared` (or an old `GB_ENVIRONMENT`)
+  left in your shell points them at a shared server's settings instead, so unset it
+  for step tests.
 * **`test-setup`** — optional per-step hook that stands up the infrastructure a
   step's tests need (e.g. a local Docker SLURM cluster). It is a **separate
   target, deliberately not a prerequisite of `test`**, so the (often slow) infra
@@ -493,21 +500,22 @@ acting as a user who may create repositories in the namespace. It is passed to
 
 ## Rendering: how the image reference is inserted
 
-`make space` (and `make publish-step`) render the template by substituting **only** the
-literal `${IMAGE_REF}` token, with a single `sed` replacement — no `envsubst`/gettext
-dependency, just the POSIX `sed` every system already has:
+`make space` (and `make publish-step`) render the template with
+[`scripts/render_step_template.py`](scripts/render_step_template.py) (standard-library
+Python 3.9+, no install). It expands `gb-include` lines (next section), then
+substitutes **only** the literal `${IMAGE_REF}` token:
 
 ```sh
-ref=$(printf '%s' '<full image ref>' | sed 's/[#&\]/\\&/g')   # escape sed's replacement metachars
-sed "s#\${IMAGE_REF}#$ref#g" step-template.yaml > $(SPACE_DIR)/steps/<path>/step.yaml
+python3 steps/scripts/render_step_template.py step-template.yaml \
+  $(SPACE_DIR)/steps/<path>/step.yaml --image-ref='<full image ref>'
 ```
 
 Because only the literal `${IMAGE_REF}` is replaced, everything else passes through
 untouched — importantly, the **runtime Jinja** `{{ ... }}` (resolved later by the
 build, e.g. `{{ config.eval_config.model_path }}`) and shell expansions like
-`${HOME}` / `$(hostname)` inside `run:`/`setup:` blocks. (The image ref
-is escaped first so a value containing `#`, `&`, or `\` can't corrupt the
-substitution.) This is factored into the `render-step-template` helper in
+`${HOME}` / `$(hostname)` inside `run:`/`setup:` blocks. The image ref is inserted as
+is (a `#`, `&` or `\` in it is not special), and `step.yaml` is written only when the
+render succeeds. This is factored into the `render-step-template` helper in
 [`common.mk`](common.mk), shared by both targets.
 
 * Image steps put `image_id: "docker:${IMAGE_REF}"` in the template; `${IMAGE_REF}`
@@ -515,6 +523,47 @@ substitution.) This is factored into the `render-step-template` helper in
   at render time.
 * Public-image steps carry no `${IMAGE_REF}` token — they select their image via
   runtime Jinja from `config.*`, so rendering is effectively a copy plus bundling.
+
+### Sharing Jinja between templates (`gb-include`)
+
+gbserver fills each launcher string (`setup:`, `run:`, …) as its own template, with
+no `{% import %}` or `{% include %}`, so a macro defined in `setup:` is not visible in
+`run:`. To write a macro once, put it in a file and pull it into each block with a
+marker line:
+
+```yaml
+          run: |
+            set -euo pipefail
+            {#- gb-include ../../shared/q.j2 -#}
+            {#- gb-include ../../shared/trainer_args.j2 -#}
+            {#- gb-include macros/validate.j2 -#}
+```
+
+The render replaces each marker line with a `{#- included from steps/<file> -#}`
+comment and then the file's lines, all indented like the marker, so the published
+`step.yaml` is self-contained, names where each block came from, and gbserver sees
+ordinary inline macros. The rules:
+
+* The marker is a whole line, `{#- gb-include <path> -#}`, indented with spaces;
+  trailing whitespace and a CRLF ending are ignored. Any other `{#` comment naming
+  `gb-include` (a typo, tab indentation, or a marker after other text on the line)
+  fails the render, so a typo can't pass as a plain Jinja comment. (An unexpanded
+  marker is just a comment, and the strict fill would then fail on the undefined
+  macro.)
+* `<path>` is relative to the file holding the marker and must resolve, after
+  symlinks, to a file under `steps/`.
+* Included files hold Jinja only (macros and comments) and can't include other files.
+  Keep them out of `src/`, so they are never shipped or Jinja-rendered by gbserver:
+  a step's own go in `macros/`, files shared by several steps in
+  `steps/<category>/shared/`.
+* Editing a shared file changes every step that includes it: re-run
+  `make publish-step` in each and commit the regenerated `step.yaml`s.
+  `test/unit/asset/test_published_steps_match_their_templates.py` (run in CI), which
+  checks every published step, include or not, fails while one is out of date.
+  Examples: `steps/train/shared/q.j2` holds the shell-quoting `q()` of
+  openinstruct-sft, hf-peft-sft and fms-hf-tuning; `steps/train/shared/trainer_args.j2`
+  holds the `args` checks and argv rendering of openinstruct-sft and hf-peft-sft, and
+  uses `q()`, so a block includes `q.j2` before it.
 
 ## Referencing a generated step from a build.yaml
 
@@ -676,8 +725,8 @@ subdirs) are copied — `src/` and cluster-agnostic unit tests at `test/`'s root
 [`eval/eval-example/skypilot/test/test_eval.py`](eval/eval-example/skypilot/test/test_eval.py)) stay Mode-1
 only.
 
-**Remote-space (IBM) build tests.** A cluster that only an IBM space defines (e.g.
-BlueVela SLURM, `space://environments/skypilot/slurm/bluevela`) needs a fixture whose
+**Remote-space (IBM) build tests.** A cluster whose environment only a remote IBM space
+defines needs a fixture whose
 `space_uri` is that remote git space, e.g.
 `git+ssh://github.ibm.com/granite-dot-build/gb-test.git@gbspace-config`. Mark such a
 test `pytestmark = pytest.mark.ibm`. `publish-step` copies a **remote** `space_uri`
@@ -707,18 +756,21 @@ both test modes: `make publish-step` copies the whole `test-data/<cluster>/` fol
 environment included. The step still comes from the generated space, so the test
 exercises your local source.
 
-The example is [`aux/byoc/skypilot/test-data/slurm-bluevela/`](aux/byoc/skypilot/test-data/slurm-bluevela/).
-Its `build.yaml` runs on the shared BlueVela SLURM environment by default; the
-`environment.yaml` beside it is a ready-made copy to edit when testing environment
-changes, by switching to `environment_uri: file:.`. Notes:
+For example, [`aux/byoc/skypilot/test-data/slurm-templated/`](aux/byoc/skypilot/test-data/slurm-templated/)
+runs on the templated `space://home/environments/skypilot-slurm`. To test changes to
+that environment, copy your rendered one
+(`$GB_HOME/configurations/assets/home/environments/skypilot-slurm/environment.yaml`, from
+`make templated-envs`) beside its `build.yaml`, edit it, and switch to
+`environment_uri: file:.`. Don't commit a copy of a templated environment: it holds your
+site's hosts, users and paths. Notes:
 
 * The fixture folder is what's loaded as the environment, so it must hold exactly one
   `environment.yaml`. To ship several, give each its own folder (`environments/<name>/`)
   and reference it with a relative path, `file:environments/<name>`: a relative path is
   looked up from the current directory first, then in the build's own directory.
-* Start from the shared environment (`configurations/assets/environments/...`) and
-  edit the copy; the shared one is unaffected. Say in its header comment where it came
-  from.
+* Start from the shared environment (`configurations/assets/environments/...`, or your
+  rendered templated one) and edit the copy; the shared one is unaffected. Say in its
+  header comment where it came from.
 * `file:` environment URIs work only on a standalone server, which `make test` uses.
 * The same rule applies to a relative `file:` `step_uri`, so a fixture can also ship a
   small helper step (`file:steps/<name>`). Don't use it for the step under test: that

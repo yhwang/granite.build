@@ -1,24 +1,12 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Environment + authorization + path helpers for the environment-files REST API.
 
 The ``/files/{environment}/{folder}`` API browses a named folder on the login
 nodes of a *supported environment*. An "environment folder" is the directory
-``config.gpfs_base/{folder}`` (e.g. ``/proj/demo`` on ``bluevela``) guarded by
+``config.gpfs_base/{folder}`` (e.g. ``/proj/demo``) guarded by
 the POSIX group ``proj_{folder}``. Access is governed entirely by that group
 membership — NOT by build ownership or space membership — so this module
 replaces ``authorize_build_access`` with a ``getent``-based check.
@@ -129,8 +117,8 @@ def resolve_environment(environment: str) -> EnvironmentFilesConfig:
     config = ENVIRONMENT_FILES_REGISTRY.get(environment)
     if config is None:
         raise AccessDenied()
-    # bluevela is the only supported environment today, so its derivation is
-    # called directly. A second environment would generalize this to a per-entry
+    # There is one supported environment (GBSERVER_FILES_ENVIRONMENT), so its
+    # derivation is called directly. A second environment would generalize this to a per-entry
     # resolver; not abstracted prematurely.
     environment_uri = (
         get_supported_env_for_files_uri()

@@ -1,18 +1,8 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+from unittest.mock import PropertyMock
+
+# SPDX-License-Identifier: Apache-2.0
 
 """Help text and CLI documentation tests.
 
@@ -23,20 +13,31 @@ these need no credentials and no live server.
 Ported from gbcli-upstream test/integration/test_help_text.py. The original drove
 the installed ``llmb`` entry point via subprocess; here we exercise the same
 ``gbcli`` group in-process with Click's CliRunner so the tests run with zero
-infrastructure. The runner pins ``GB_ENVIRONMENT=DEV`` so the standalone-mode guards
-(which would short-circuit guarded subcommands like ``secret list`` before Click can
-print help) do not interfere.
+infrastructure. The standalone-mode guards (which would short-circuit guarded subcommands like
+``secret list`` before Click can print help) are patched off.
 """
 
 import pytest
 from click.testing import CliRunner
 
 from gbcli.cli import gbcli
+from gbcommon.types.deploymentconfig import DeploymentConfig
 
 pytestmark = pytest.mark.standalone
 
-# Pin a non-standalone environment so guarded subcommands still render --help.
-_HELP_ENV = {"GB_ENVIRONMENT": "DEV"}
+_HELP_ENV: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def _shared_server():
+    """Guarded (cloud-only) groups check the server before click prints help."""
+    from unittest.mock import patch
+
+    with patch.object(
+        DeploymentConfig, "is_standalone", new_callable=PropertyMock, return_value=False
+    ):
+        yield
+
 
 # All top-level command groups
 _COMMAND_GROUPS = [
@@ -60,7 +61,6 @@ _SUBCOMMANDS = [
     ("artifact", "archive"),
     ("artifact", "unarchive"),
     ("artifact", "update"),
-    ("artifact", "copy"),
     ("artifact", "checksum"),
     ("artifact", "register"),
     ("build", "list"),

@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Place the lineage *indexer* checkpoint without starting the indexer.
 
@@ -120,7 +108,7 @@ def cli(
             raise click.ClickException(
                 "--purge-mem is a one-off cleanup and must be passed alone."
             )
-        deleted, added = get_admin_storage().lineage_row_storage.purge_scheme(
+        deleted, added = get_admin_storage().lineage_index_storage.purge_scheme(
             MEM_URI_SCHEME
         )
         click.echo(
@@ -193,7 +181,7 @@ def cli(
         # Rows are deleted, not the table dropped: a running gbserver or indexer
         # keeps its cached table model and would not recreate a dropped one.
         # Deleted before seeding, since seeding 'all' cannot fail.
-        deleted = storage.lineage_row_storage.delete_all_rows()
+        deleted = storage.lineage_index_storage.delete_all_rows()
         click.echo(f"Deleted {deleted} gb_lineage_index row(s).")
     try:
         wrote = indexer.seed_if_absent(

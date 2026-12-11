@@ -1,10 +1,4 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
+# SPDX-License-Identifier: Apache-2.0
 
 """Two command-step targets passing a mem:// value between them on local Bash.
 
@@ -30,7 +24,7 @@ from libgbtest.buildrunner.buildtest import (
 )
 
 # These run the Bash environment in-process, which refuses to start outside
-# STANDALONE; the test suite runs as GB_ENVIRONMENT=DEV.
+# STANDALONE; the test suite may run as a shared server.
 pytestmark = [
     pytest.mark.standalone,
     pytest.mark.usefixtures("allow_bash_environment"),

@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 The main parser for the build.yaml file.
@@ -25,9 +13,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from gbcommon.types.gbenvconfig import is_standalone
 from gbcommon.uri.env import is_relative_env_uri
-from gbcommon.uri.uri import URI
+from gbcommon.uri.uri import LH_NO_LONGER_SUPPORTED, URI, is_removed_lh_uri
 from gbserver.types.artifact import ArtifactType
 from gbserver.types.config import Config
 from gbserver.types.constants import (
@@ -36,6 +23,7 @@ from gbserver.types.constants import (
     CURRENT_BUILD_YAML_VERSION,
     FILE_SCHEME,
 )
+from gbserver.types.deployment import is_standalone_server
 from gbserver.types.validation import GBValidationErrors, GBValidationErrorType
 from gbserver.utils.logger import get_logger
 from gbserver.utils.template import fill_template
@@ -64,7 +52,7 @@ def reject_host_file_uri(uri: Optional[str], field: str) -> None:
         ValueError: If the server is not STANDALONE and the URI is, or may render
             to, a ``file:`` URI.
     """
-    if not is_standalone() and may_be_file_uri(uri, FILE_SCHEME):
+    if not is_standalone_server() and may_be_file_uri(uri, FILE_SCHEME):
         raise ValueError(
             f"{field} '{uri}': file: URIs are only allowed on a standalone server"
         )
@@ -487,7 +475,7 @@ class BuildConfig(Config):
             GBValidationErrors: one error per offending URI (none in STANDALONE).
         """
         errors = GBValidationErrors()
-        if is_standalone():
+        if is_standalone_server():
             return errors
         hint = "file: URIs are only allowed on a standalone server"
         for target_name, target in self.targets.items():
@@ -557,21 +545,18 @@ class BuildConfig(Config):
         return errors
 
     def __validate_lh_output_uris(self: Self) -> GBValidationErrors:
-        """Parse literal lh:// output URIs so LhURI's rules (e.g. reserved table
-        names) fail at submit time. Templated URIs are checked at push time.
+        """Reject lh:// output URIs: Lakehouse artifact storage has been removed.
+        Literal and templated URIs alike fail at submit time.
         """
-        from gbcommon.uri.lh import LH_URI_SCHEME
-
         errors = GBValidationErrors()
         for target_name, target in self.targets.items():
             for output_name, output in (target.outputs or {}).items():
                 uri = output.uri
-                if not uri or not uri.startswith(f"{LH_URI_SCHEME}://") or "{{" in uri:
-                    continue
-                try:
-                    URI.get_uri(uri)
-                except ValueError as e:
-                    errors.add(f"Target `{target_name}` Output `{output_name}`: {e}")
+                if is_removed_lh_uri(uri):
+                    errors.add(
+                        f"Target `{target_name}` Output `{output_name}`: "
+                        f"{LH_NO_LONGER_SUPPORTED}"
+                    )
         return errors
 
     def my_validate(self: Self) -> GBValidationErrors:

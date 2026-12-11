@@ -1,16 +1,4 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Build tests whose ``hf://`` outputs are verified on the Hub, then deleted.
 
@@ -29,11 +17,9 @@ datasets up in the org.
 Pushing needs an ``HF_TOKEN`` that can write the org, and deleting needs one that
 can delete there. Locally, to push to your own namespace with your own token::
 
-    GBTEST_HF_PUSH_ORG=<your-hf-user> GBTEST_SPS_ENABLE_ENV_VAR_OVERRIDE=true \\
-        HF_TOKEN=<token> pytest ...
+    GBTEST_HF_PUSH_ORG=<your-hf-user> HF_TOKEN=<token> pytest ...
 
-(the override keeps the secret manager's ``hf-token`` from replacing yours). A
-token that may push but not delete only logs a warning: cleanup is best effort.
+A token that may push but not delete only logs a warning: cleanup is best effort.
 """
 
 import logging

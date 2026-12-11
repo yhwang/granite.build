@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Unit tests for the code-server (code-execution FastAPI) step asset.
 
 code-server is a CPU-only declarative SERVICE step.yaml companion to bcb-server/rm-server.
@@ -15,7 +17,7 @@ from gbserver.utils.template import fill_template
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CODE_STEP_YAML = (
     REPO_ROOT
-    / "configurations/assets/environments/skypilot/lsf/ibm-bluevela/steps/code-server/step.yaml"
+    / "configurations/templates/environments/skypilot-lsf/steps/code-server/step.yaml"
 )
 
 

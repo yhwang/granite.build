@@ -32,6 +32,8 @@ hf://[<host>/][<type>/]<owner>/<repo>[/<revision>[/<path_in_repo>]]
 | `revision` | `main` | Branch, tag, or commit SHA. |
 | `path_in_repo` | `""` (repo root) | Subpath within the repo. If present, `revision` must be explicit (otherwise the parser cannot tell revision from path). |
 
+No segment may be `.` or `..`, since the segments become local paths under the HF cache. No segment may start with `-`. `owner`, `repo` and `revision` may contain only letters (including non-ASCII letters), digits, and `.` `_` `-` `+` `=` `@` `,` `~`. `path_in_repo` segments may also contain spaces, `:`, `(` and `)`. The host may contain only letters, digits, `.` and `-`, plus an optional `:<port>`. A URI may not have a query (`?`) or fragment (`#`). These limits exist because the pull and push steps insert the values into shell commands, `hf` CLI arguments and download filters. A URI that breaks any of these rules is rejected as malformed.
+
 ### Examples
 
 ```yaml
@@ -125,7 +127,7 @@ Setting both on the same output with **conflicting** values is an error (it is
 almost always a copy-paste mistake); equal values are fine.
 
 > `public` is HuggingFace-only. Setting it (or any `store_push.config.hf.*` key)
-> on a non-`hf://` output — `lh://`, `env://`, `file://`, `cos://` — fails
+> on a non-`hf://` output — `env://`, `file://`, `cos://` — fails
 > validation at load time, since those stores have no notion of repo visibility.
 
 ### `public` vs HuggingFace's `private`
@@ -237,11 +239,13 @@ or wildcard support — `ibm-*` matches nothing, and `"*"` is a literal name.
 space, edit `assetstores/hf/store.yaml` **in that space repo** and add the
 `enterprise_organizations` key shown above. There is no CLI or API to set it.
 
-> **Two places to keep in sync.** The CLI (`gb artifact push/register --store hf`)
-> cannot read `store.yaml` — it is server-side only — so it reads the same list
-> from `hf_enterprise_organizations` in
-> [`src/gbcommon/types/gbenvconfig.py`](../../src/gbcommon/types/gbenvconfig.py).
-> When you change one, change the other.
+> **Two places to keep in sync.** The CLI (`gb artifact push/register`) cannot
+> read `store.yaml` — it is server-side only — so it uses the list the server
+> advertises: the `hf_enterprise_organizations` deployment setting
+> (`GBSERVER_HF_ENTERPRISE_ORGANIZATIONS`, see
+> [deployment settings](../configuration/deployment.md)). A standalone server
+> without that setting advertises its bundled hf store's list. When you change
+> one, change the other.
 
 ### Opting an Enterprise org out
 

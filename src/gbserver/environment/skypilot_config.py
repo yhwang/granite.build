@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Materialize inline SkyPilot config from a Skypilot ``environment.yaml``.
 
@@ -535,7 +523,7 @@ def _check_step_certs(hosts: List[Dict[str, Any]], cloud: str) -> List[Dict[str,
 
     This does not attempt to match a cert's principals against the host's
     ``User`` directive: a cert's principals are the identity-provider-issued
-    identity (e.g. an IBM email-derived username), which need not match the
+    identity (e.g. an email-derived username), which need not match the
     remote account name used to log in — the two are reconciled server-side, not
     client-side. So this only confirms "some usable cert is loaded", not "a cert
     for this specific user" — that final check is the remote server's job.

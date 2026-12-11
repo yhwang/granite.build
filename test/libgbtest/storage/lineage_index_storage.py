@@ -1,28 +1,15 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Shared tests for the lineage index table, ``gb_lineage_index``.
 
-The storage class is ``*LineageRowStorage`` (each item is a ``StoredLineageRow``);
+The storage class is ``*LineageIndexStorage`` (each item is a ``StoredLineageRow``);
 the table it backs is ``gb_lineage_index``. The bodies here are backend-agnostic and
 run against a prefixed copy of the admin tables, so they never touch the real one:
 
 - test/unit/storage/sqlite/test_sqlite_lineage_index_storage.py (SQLite)
 - test/unit/storage/postgres/test_postgres_lineage_index_storage.py (local PostgreSQL)
-- test/integration/ibm/storage/sql/test_sql_lineage_index_storage.py (hosted PostgreSQL)
 """
 
 from typing import Any
@@ -32,10 +19,10 @@ from libgbtest.storage.storage import AbstractStorageTest, AbstractStorageTestSu
 from sqlalchemy.exc import IntegrityError
 
 from gbserver.lineage.attributes import build_attributes
-from gbserver.storage.lineage_row_storage import (
+from gbserver.storage.lineage_index_storage import (
     DOWNSTREAM,
     UPSTREAM,
-    BaseLineageRowStorage,
+    BaseLineageIndexStorage,
     GroupedEdge,
 )
 from gbserver.storage.storage import BaseItemStorage, BaseStoredItem
@@ -86,14 +73,14 @@ class LineageIndexStorageTestSupport(AbstractStorageTestSupport):
 
 
 class BaseLineageIndexStorageTest(AbstractStorageTest):
-    """``gb_lineage_index`` via ``*LineageRowStorage``."""
+    """``gb_lineage_index`` via ``*LineageIndexStorage``."""
 
     @classmethod
     def _get_test_config(cls) -> AbstractStorageTestSupport:
         return LineageIndexStorageTestSupport()
 
-    def _get_tested_storage(self) -> BaseLineageRowStorage:
-        return self.storage.lineage_row_storage
+    def _get_tested_storage(self) -> BaseLineageIndexStorage:
+        return self.storage.lineage_index_storage
 
     def _get_where_search_columns(
         self, storage: BaseItemStorage, item: BaseStoredItem
@@ -582,7 +569,7 @@ class BaseLineageIndexStorageTest(AbstractStorageTest):
         """--rebuild empties the index under a running process that already resolved
         the table: that process must still read and write it afterwards."""
         storage = self._get_tested_storage()
-        other = self._get_storage_factory().create_lineage_row_storage(
+        other = self._get_storage_factory().create_lineage_index_storage(
             table_name=storage.table_name
         )
         other.add(row(job_id="J1"))

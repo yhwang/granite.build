@@ -1,16 +1,4 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """mergekit on kube: one merge in a pod on the local kind cluster reaches SUCCESS.
 
@@ -33,9 +21,15 @@ from libgbtest.kube import (
     KUBE_XDIST_GROUP,
     kind_cluster_reachable,
     kind_skip_reason,
+    remove_from_shared,
 )
+from libgbtest.shared_paths import step_output_dir
 
 pytestmark = pytest.mark.skypilot_integration
+
+
+#: This test's fixture (also read for the output path to clear).
+_BUILD_YAML = get_test_data_dir_for(__file__) / "build.yaml"
 
 
 @KUBE_XDIST_GROUP
@@ -47,3 +41,14 @@ class TestSkypilotKubeMergekit(AbstractYamlBuildRunnerTest):
     def _get_yaml_spec_dir(self) -> Path:
         """Return the fixture dir holding this test's build.yaml and buildtest.yaml."""
         return get_test_data_dir_for(__file__)
+
+    @pytest.fixture(autouse=True)
+    def _fresh_output(self):
+        """Clear this test's ``/shared/mergekit-test/<test>`` dir before it runs.
+
+        It holds the model, its retry record and any staging dir; a re-run would
+        otherwise be refused. The path comes from build.yaml.
+        """
+        remove_from_shared(
+            step_output_dir(_BUILD_YAML, "merge", 0, "mergekit_config", "output_path")
+        )

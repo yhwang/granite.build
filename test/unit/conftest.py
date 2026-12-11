@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Isolate the unit tests from the developer's real home directory.
 
@@ -97,10 +85,11 @@ def _isolate_gb_home_dir(tmp_path_factory, monkeypatch):
     # the test. Storage built earlier (setup_class, module/session fixtures) still
     # points at the real db.
     monkeypatch.setenv("GB_HOME_DIR", str(home))
-    # A test that lazily builds the admin storage singleton would pin it to its own
-    # temp db for every later test; restore whatever was there before (None, or a
-    # value a module-scoped fixture set on purpose).
+    # Start each test with no admin storage singleton, so it builds one on this temp
+    # db instead of sharing one an earlier integration/e2e test on this worker left
+    # on another db (possibly the real one). Restored afterwards.
     saved = {name: getattr(singleton_storage, name) for name in _SINGLETON_GLOBALS}
+    singleton_storage.reset_admin_storage()
     yield
     for name, value in saved.items():
         setattr(singleton_storage, name, value)
@@ -109,3 +98,26 @@ def _isolate_gb_home_dir(tmp_path_factory, monkeypatch):
     # engines under live-storage tests (and logs INFO lines per engine); that is
     # expected and harmless, they are recreated on demand.
     get_singleton_engine_cache().dispose_all()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_gbcli_contexts(request, monkeypatch, tmp_path_factory):
+    """A fresh ~/.gbcli per test, and no fetches from a real local gbserver.
+
+    Contexts then use their fallback config. Mark a test
+    ``live_deployment_config`` to fetch for real (or patch the fetch yourself).
+    """
+    from gbcli.utils import context
+
+    monkeypatch.setenv("GB_CONFIG", str(tmp_path_factory.mktemp("gbcli_config")))
+    context.reset_cache()
+    context.reset_cli_context()
+    if request.node.get_closest_marker("live_deployment_config") is None:
+
+        def unavailable(server):
+            raise context.ContextError(f"(unit tests) no deployment config: {server}")
+
+        monkeypatch.setattr(context, "fetch_deployment_config", unavailable)
+    yield
+    context.reset_cache()
+    context.reset_cli_context()

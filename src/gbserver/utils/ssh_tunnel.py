@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 General-purpose SSH tunnel using asyncssh.
@@ -110,8 +98,8 @@ class SshTunnel:
         self.keepalive_interval = keepalive_interval
         self.keepalive_count_max = keepalive_count_max
         # Per-command execution timeout (asyncssh conn.run(timeout=...)). Bounds
-        # the phase that is actually slow on bluevela: connect+auth complete in
-        # ~1s, but SERVER-SIDE session/exec setup (networked home dir, login rc,
+        # the phase that is actually slow on busy HPC login nodes: connect+auth
+        # complete in ~1s, but SERVER-SIDE session/exec setup (networked home dir, login rc,
         # module init) can delay a command's first output by tens of seconds. This
         # must be generous enough to wait that out yet finite so a truly wedged
         # session can't hang forever; on expiry asyncssh raises TimeoutError, which

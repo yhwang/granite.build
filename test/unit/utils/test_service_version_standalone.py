@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Standalone-mode token handling for ``gb version`` (get_gbserver_version).
 
@@ -25,6 +13,7 @@ import pytest
 
 from gbcli.services import service_version
 from gbcli.utils.gbconstants import USER_NOT_LOGGED_IN_ERROR_MESSAGE
+from gbcommon.types.deploymentconfig import DeploymentConfig
 
 
 @pytest.fixture
@@ -47,7 +36,7 @@ def captured_call(monkeypatch):
 class TestGetGbserverVersionStandaloneToken:
     def test_empty_token_allowed_in_standalone(self, monkeypatch, captured_call):
         """An empty token must NOT raise in standalone mode; the query proceeds."""
-        monkeypatch.setenv("GB_ENVIRONMENT", "STANDALONE")
+        monkeypatch.setenv("GBSERVER_MODE", "standalone")
 
         result = service_version.get_gbserver_version("", quiet=True, callback=None)
 
@@ -56,7 +45,9 @@ class TestGetGbserverVersionStandaloneToken:
 
     def test_empty_token_rejected_outside_standalone(self, monkeypatch, captured_call):
         """An empty token must still raise 'not logged in' outside standalone mode."""
-        monkeypatch.setenv("GB_ENVIRONMENT", "PROD")
+        monkeypatch.setattr(
+            DeploymentConfig, "requires_token", property(lambda self: True)
+        )
 
         with pytest.raises(Exception) as exc_info:
             service_version.get_gbserver_version("", quiet=True, callback=None)
@@ -66,7 +57,9 @@ class TestGetGbserverVersionStandaloneToken:
 
     def test_nonempty_token_works_outside_standalone(self, monkeypatch, captured_call):
         """A normal (non-empty) token still works outside standalone mode."""
-        monkeypatch.setenv("GB_ENVIRONMENT", "PROD")
+        monkeypatch.setattr(
+            DeploymentConfig, "requires_token", property(lambda self: True)
+        )
 
         result = service_version.get_gbserver_version(
             "some-token", quiet=True, callback=None

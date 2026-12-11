@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 import json
 import logging
 import os
@@ -19,8 +21,8 @@ from gbcli.commands.common_options import (
     pass_context_and_reject_standalone,
 )
 from gbcli.utils.click_utils import validation_formatting
+from gbcli.utils.context import cli_config
 from gbcli.utils.gbconstants import (
-    ASSETS_REPO_NAME,
     BUILD_DESCRIBE_ARTIFACTS_HEADERS,
     BUILD_DESCRIBE_STEPS_HEADERS,
     BUILD_LINEAGE_DEFAULT_HEADERS,
@@ -35,10 +37,8 @@ from gbcli.utils.gbconstants import (
     BUILD_STATUS_STEPS_HEADERS,
     CLIPBOARD_CHAR,
     PROJECT_NAME,
-    WEB_UI_URL,
 )
 from gbcli.utils.gbcredentials import get_user_token
-from gbcli.utils.lh_auth import AuthException
 from gbcli.utils.utils import (
     change_timestamp_by_days,
     check_runnable_browser,
@@ -56,7 +56,6 @@ from gbcli.utils.utils import (
     render_pretty,
     validate_tags,
 )
-from gbcommon.types.gbenvconfig import is_standalone
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +141,7 @@ def execution_status_plain_output(
 - **Status**: {get_status_emoji(details['status'])} {str(details['status']).upper()}
 - **Started**: {datetime_to_string(details['started_at'])}
 - **Updated**: {datetime_to_string(details['updated_at'])}
-- **Status page**: <{WEB_UI_URL}/builds/{details['build_id']}>
+- **Status page**: <{(cli_config().web_ui_url or "")}/builds/{details['build_id']}>
 - **Build PR**: {source_pr}
 - **Targets**
 {"".join(targets_overview)}
@@ -312,7 +311,7 @@ def init(
         )
         ctx.exit(1)  # Exit with a non-zero status
 
-    if from_template and is_standalone():
+    if from_template and not cli_config().has_github:
         # --from-template clones the template from GitHub Enterprise, which is
         # unavailable in standalone mode. Use --from-build instead.
         click.echo(
@@ -359,7 +358,7 @@ def init(
             progress_bar_description = f"Cloning build from existing build {from_build}"
         else:
             progress_bar_description = (
-                f"Cloning template from {template_repo.split('/')[-1] if template_repo else ASSETS_REPO_NAME} repository"
+                f"Cloning template from {(template_repo or (cli_config().spaces.assets_repo or '')).rstrip('/').split('/')[-1]} repository"
                 if not space
                 else f"Cloning template from the space '{space}' repository"
             )
@@ -498,9 +497,12 @@ def init(
     help="With --dry-run, write the resolved build.yaml here instead of stdout (a '✅ wrote ...' note goes to stderr).",
 )
 @click.option(
+    "--param-file",
     "--parameters-path",
+    "parameters_path",
     type=click.Path(exists=True, readable=True, dir_okay=False),
-    help="Path to parameters.yaml file.",
+    multiple=True,
+    help="Parameters file layered over the recipe's parameters.yaml; repeat to add layers, later ones win. --parameters-path is a deprecated alias.",
 )
 @click.option(
     "--verbose-validation",
@@ -596,7 +598,7 @@ def start(
             click.echo(resolved, nl=False)
         return
 
-    if not is_standalone():
+    if cli_config().has_github:
         enforce_version_check(ctx, skip_version_check)
 
     if not quiet:
@@ -759,7 +761,9 @@ def start(
                 if parse_build_identifier(requested_build_url) == "uuid"
                 else "BUILD_ID"
             )
-            details_page = f"{WEB_UI_URL}/builds/{requested_build_url}"
+            details_page = (
+                f"{(cli_config().web_ui_url or '')}/builds/{requested_build_url}"
+            )
             if not quiet:
                 click.echo(
                     f"✅ Requested build: {details_page if show_build_id != 'BUILD_ID' else requested_build_url}"
@@ -811,9 +815,12 @@ gb build log --all {show_build_id} --build-step-id <step id>
     help="Build run parameter ('param_name=param_value'). Use this option again to provide multiple parameters.",
 )
 @click.option(
+    "--param-file",
     "--parameters-path",
+    "parameters_path",
     type=click.Path(exists=True, readable=True, dir_okay=False),
-    help="Path to parameters.yaml file.",
+    multiple=True,
+    help="Parameters file layered over the recipe's parameters.yaml; repeat to add layers, later ones win. --parameters-path is a deprecated alias.",
 )
 @click.option(
     "--verbose-validation",
@@ -1189,7 +1196,9 @@ def restart_build_cmd(ctx, build_id, format, skip_version_check, quiet):
             # Restart reuses the same build id, so the server returns the same
             # uuid that was restarted.
             restarted_build_id = result["build_id"]
-            details_page = f"{WEB_UI_URL}/builds/{restarted_build_id}"
+            details_page = (
+                f"{(cli_config().web_ui_url or '')}/builds/{restarted_build_id}"
+            )
             if not quiet:
                 click.echo(f"✅ Restarting build {restarted_build_id}: {details_page}")
                 markdown_str = f"""To get the build status:
@@ -1366,7 +1375,7 @@ def lineage(ctx, build_id, format, skip_version_check, quiet):
             else get_build_lineage_url(lineage_dict[0]["release_id"])
         )
 
-        if not quiet:
+        if not quiet and build_lineage_url:
             click.echo(f"\nView the lineage visually at: {build_lineage_url}")
             if check_runnable_browser():
                 answer = click.confirm("Open the browser?", False)
@@ -1374,9 +1383,6 @@ def lineage(ctx, build_id, format, skip_version_check, quiet):
                 if answer:
                     webbrowser.open(build_lineage_url)
 
-    except AuthException as e:
-        click.echo(f"❌ {str(e)}", err=True)
-        ctx.exit(1)  # Exit with a non-zero status
     except Exception as e:
         click.echo(str_exc_chain(e), err=True)
         ctx.exit(1)  # Exit with a non-zero status
@@ -2300,9 +2306,12 @@ def log(
     help="Build run parameter ('param_name=param_value'). Use this option again to provide multiple parameters.",
 )
 @click.option(
+    "--param-file",
     "--parameters-path",
+    "parameters_path",
     type=click.Path(exists=True, readable=True, dir_okay=False),
-    help="Path to parameters.yaml file.",
+    multiple=True,
+    help="Parameters file layered over the recipe's parameters.yaml; repeat to add layers, later ones win. --parameters-path is a deprecated alias.",
 )
 @common_options
 def describe(
@@ -2319,7 +2328,7 @@ def describe(
 ):
     """Describe targets steps, description of a build.
 
-    With --raw, prints the build file. Supply --param/--parameters-path to
+    With --raw, prints the build file. Supply --param/--param-file to
     resolve a parameterized ($${...}) build.yaml through the same engine
     `gb build start` uses, e.g.:
 
@@ -2348,7 +2357,7 @@ def describe(
 
     if build_id and (param or parameters_path):
         click.echo(
-            "❌ --param/--parameters-path cannot be combined with a build_id: a "
+            "❌ --param/--param-file cannot be combined with a build_id: a "
             "stored build is already fully resolved (parameters were evaluated at "
             "submit time). Pass a local -f build.yaml to render a parameterized template.",
             err=True,
@@ -3120,9 +3129,6 @@ def update(
             click.echo(f"\n❌ Build wat not found. Please try again.", err=True)
             sys.exit(1)  # Exit with a non-zero status
 
-    except AuthException as e:
-        click.echo(f"❌ {str(e)}", err=True)
-        ctx.exit(1)  # Exit with a non-zero status
     except Exception as e:
         click.echo(f"\n{str_exc_chain(e)}", err=True)
         click.echo(f"❌ Build failed!", err=True)

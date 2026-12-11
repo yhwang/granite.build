@@ -246,6 +246,10 @@ TAG_STATUS    := sh $(COMMON_MK_DIR)scripts/registry-tag-status.sh
 # Override SPACE_BASE_URI if you nest SPACE_DIR or move the assets tree.
 STEP_TO_ROOT := $(COMMON_MK_DIR)..
 SPACE_BASE_URI ?= file://../$(STEP_TO_ROOT)/configurations/assets
+# Second base_uri, after SPACE_BASE_URI: the developer's templated environments
+# (make templated-envs), as in configurations/spaces/local. gbserver expands the
+# $GB_HOME token; a missing directory is skipped. Set it empty to leave it out.
+SPACE_HOME_URI ?= file://$$GB_HOME/configurations/assets
 
 # ---- Publish (render into the committed assets tree + copy build tests) ------
 # `make publish-step` promotes a step from this authoring dir into the repo's shared,
@@ -441,16 +445,18 @@ endif
 
 # ---- Rendering helper -------------------------------------------------------
 
-# render-step-template — render step-template.yaml to the file named by $(1),
-# substituting ONLY the literal ${IMAGE_REF} token (empty for non-custom-image steps).
-# Everything else passes through verbatim: runtime Jinja ({{ ... }}) and shell
-# expansions (${VAR}, $(cmd)) in run:/setup: blocks. Uses sed (POSIX, always
-# present) rather than envsubst, so no gettext install is required. The image
-# ref is escaped for sed's replacement text (the # delimiter, & and \) so a
-# value containing any of them cannot corrupt the substitution.
+# render-step-template — render step-template.yaml to the file named by $(1) with
+# scripts/render_step_template.py: each `{#- gb-include <path> -#}` line is replaced
+# by the file it names (see steps/README.md, "Sharing Jinja between templates"),
+# then ONLY the literal ${IMAGE_REF} token is substituted (empty for
+# non-custom-image steps). Everything else passes through verbatim: runtime Jinja
+# ({{ ... }}) and shell expansions (${VAR}, $(cmd)) in run:/setup: blocks. The
+# script is standard-library Python (no install), inserts the image ref as is (a
+# value containing #, & or \ cannot corrupt the output), and writes $(1) only when
+# the render succeeds.
+RENDER_STEP_TEMPLATE = $(PYTHON) $(COMMON_MK_DIR)scripts/render_step_template.py
 define render-step-template
-	@ref=$$(printf '%s' '$(IMAGE_REF)' | sed 's/[#&\\]/\\&/g'); \
-	sed "s#\$${IMAGE_REF}#$$ref#g" "$(TEMPLATE)" > "$(1)"
+	@$(RENDER_STEP_TEMPLATE) "$(TEMPLATE)" "$(1)" --image-ref='$(IMAGE_REF)'
 endef
 
 # copy-gbignore — copy the step's own .gbignore next to the rendered step.yaml, so
@@ -560,10 +566,12 @@ endef
 # Render a self-contained Space into $(SPACE_DIR)/:
 #   $(SPACE_DIR)/steps/$(STEP_PATH)/step.yaml   (+ bundled src/)
 #   $(SPACE_DIR)/steps/$(STEP_PATH)/.gbignore   (the step's own, copied)
-#   $(SPACE_DIR)/space.yaml                       (base_uris -> $(SPACE_BASE_URI))
-# step-template.yaml is rendered substituting ONLY ${IMAGE_REF} so runtime Jinja
-# ({{ ... }}) and shell expansions (${VAR}, $(cmd)) in the run/setup blocks pass
-# through untouched (see render-step-template above). The generated space.yaml's
+#   $(SPACE_DIR)/space.yaml                       (base_uris -> $(SPACE_BASE_URI),
+#                                                  then $(SPACE_HOME_URI))
+# step-template.yaml is rendered by render-step-template above (gb-include lines
+# expanded, then ONLY ${IMAGE_REF} substituted), so runtime Jinja ({{ ... }}) and
+# shell expansions (${VAR}, $(cmd)) in the run/setup blocks pass through
+# untouched. The generated space.yaml's
 # own directory is the first base_uri, so `space://steps/$(STEP_PATH)` resolves
 # here and everything else falls through to $(SPACE_BASE_URI). STEP_PATH (not the
 # slash-free STEP_NAME) is used for the steps/ tree so a nested step's identity is
@@ -580,6 +588,9 @@ space:
 	$(call copy-gbignore,$(SPACE_DIR)/steps/$(STEP_PATH))
 	@printf 'name: %s\nsecret_manager:\n  type: local\n  config: {}\nbase_uris:\n  - %s\n' \
 		"$(SPACE_NAME)" "$(SPACE_BASE_URI)" > $(SPACE_DIR)/space.yaml
+	@if [ -n '$(SPACE_HOME_URI)' ]; then \
+		printf '  - %s\n' '$(SPACE_HOME_URI)' >> $(SPACE_DIR)/space.yaml; \
+	fi
 	@if [ -n "$(DEFAULT_ENVIRONMENT)" ]; then \
 		printf 'variables:\n  DEFAULT_ENVIRONMENT: %s\n' "$(DEFAULT_ENVIRONMENT)" >> $(SPACE_DIR)/space.yaml; \
 	fi
@@ -609,8 +620,9 @@ space:
 # `test/`-rooted path to the parallel `test-data/` one — so the SAME test file
 # resolves in both homes (Mode 1 co-located beside the step, Mode 2 here).
 #
-# step.yaml is rendered exactly as `space` does (render-step-template substitutes
-# ONLY ${IMAGE_REF}, so runtime Jinja/${VAR} pass through). Only the per-cluster
+# step.yaml is rendered exactly as `space` does (render-step-template expands
+# gb-include lines and substitutes ONLY ${IMAGE_REF}, so runtime Jinja/${VAR} pass
+# through). Only the per-cluster
 # SUBDIRS of $(TEST_DIR) are copied — the step's build/integration tests — so
 # loose payload/unit tests in $(TEST_DIR)/ (which import from src/) and src/
 # itself are intentionally NOT copied; those stay Mode-1 only (run via `make
@@ -796,15 +808,12 @@ endef
 # if that venv is absent, then activates it (sourced in the same shell as pytest,
 # since each recipe line is its own shell) before running the tests.
 #
-# The step tests get the repo's test/conftest.py (SPS secret loading from
-# GBTEST_SPS_IBMCLOUD_API_KEY, env restore, mock fixtures) via steps/conftest.py.
-# Two variables the repo suites get from their Makefile targets are defaulted here,
-# each only when the caller hasn't set it:
-#   * GB_ENVIRONMENT=STANDALONE: unset, gbserver defaults to PROD and the build-test
-#     base refuses to run ("Refusing to run storage tests with GB_ENVIRONMENT=PROD").
-#   * GBTEST_STANDALONE_ENVIRONMENT=STAGING: sends a STANDALONE hf:// push to the
-#     staging resource group, not the production one (test/conftest.py also
-#     defaults it).
+# The step tests get the repo's test/conftest.py (secrets from the environment,
+# .env.test or a pytest_gbtest_load_test_env plugin; env restore, mock fixtures) via
+# steps/conftest.py.
+# GBTEST_STANDALONE_ENVIRONMENT=STAGING is defaulted here (only when the caller
+# hasn't set it): it sends a standalone hf:// push to the staging resource group,
+# not the production one (test/conftest.py also defaults it).
 # GBTEST_MODE is left alone: libgbtest already defaults it to live.
 test: space image
 	@if [ ! -d "$(TEST_DIR)" ] || [ -z "$$(ls -A $(TEST_DIR) 2>/dev/null)" ]; then \
@@ -837,9 +846,8 @@ test: space image
 	fi; \
 	echo "[$(STEP_NAME)] activating venv $(VENV_DIR)"; \
 	. "$(VENV_DIR)/bin/activate"; \
-	export GB_ENVIRONMENT="$${GB_ENVIRONMENT:-STANDALONE}"; \
 	export GBTEST_STANDALONE_ENVIRONMENT="$${GBTEST_STANDALONE_ENVIRONMENT:-STAGING}"; \
-	echo "[$(STEP_NAME)] GB_ENVIRONMENT=$$GB_ENVIRONMENT GBTEST_STANDALONE_ENVIRONMENT=$$GBTEST_STANDALONE_ENVIRONMENT"; \
+	echo "[$(STEP_NAME)] GBTEST_STANDALONE_ENVIRONMENT=$$GBTEST_STANDALONE_ENVIRONMENT"; \
 	PYTHONPATH="$(SRC_DIR)$${PYTHONPATH:+:$$PYTHONPATH}" $(PYTHON) -m pytest $(PYTEST_CAPTURE) $(PYTEST_ARGS) $(TESTS)
 
 # ---- Optional pre-test setup hook ------------------------------------------

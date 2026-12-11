@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 Abstract interface for lineage storage and singleton accessor.
@@ -207,15 +195,17 @@ def _resolve_lineage_provider() -> str:
     """
     import os
 
-    from gbcommon.types.gbenvconfig import is_standalone
-    from gbserver.types.constants import ENV_VAR_PREFIX
+    from gbserver.types.constants import ENV_VAR_LINEAGE_PROVIDER
+    from gbserver.types.deployment import is_standalone_server
 
-    default = LINEAGE_PROVIDER_NONE if is_standalone() else LINEAGE_PROVIDER_WANDB
-    provider = os.getenv(ENV_VAR_PREFIX + "_LINEAGE_PROVIDER", default).strip()
+    default = (
+        LINEAGE_PROVIDER_NONE if is_standalone_server() else LINEAGE_PROVIDER_WANDB
+    )
+    provider = os.getenv(ENV_VAR_LINEAGE_PROVIDER, default).strip()
 
     if provider not in VALID_LINEAGE_PROVIDERS:
         raise UnknownLineageProvider(
-            f"{ENV_VAR_PREFIX}_LINEAGE_PROVIDER is {provider!r}; expected one of "
+            f"{ENV_VAR_LINEAGE_PROVIDER} is {provider!r}; expected one of "
             f"{', '.join(VALID_LINEAGE_PROVIDERS)}"
         )
     return provider

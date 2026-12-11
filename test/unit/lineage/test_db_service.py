@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Tests for serving artifact lineage out of the local index.
 
@@ -32,14 +20,14 @@ from gbserver.lineage.openlineage_service import (
     LineageServiceFactory,
     NoopLineageService,
 )
-from gbserver.storage.lineage_row_storage import GroupedEdge, endpoint_pair
+from gbserver.storage.lineage_index_storage import GroupedEdge, endpoint_pair
 from gbserver.storage.stored_lineage_row import TERMINAL, StoredLineageRow
 
 # Endpoints are normalized URIs: the node's identity and what a request names are
 # the same string, which is what turned root resolution into one indexed lookup.
-A = "lh://prod/ns/tables/a"
-B = "lh://prod/ns/tables/b"
-C = "lh://prod/ns/tables/c"
+A = "s3://ns/tables/a"
+B = "s3://prod/ns/tables/b"
+C = "s3://prod/ns/tables/c"
 
 
 def row(job_id: str, input: str, output: str, **kwargs) -> StoredLineageRow:

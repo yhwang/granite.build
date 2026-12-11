@@ -1,54 +1,33 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Environment variable prefix and some basic stuff"""
 
 import os
 
-from gbcommon.types.gbenvconfig import DEFAULT_GB_ENVIRONMENT  # noqa: F401
-from gbcommon.types.gbenvconfig import getenv_boolean  # noqa: F401
+from gbcommon.utils.env import getenv_boolean  # noqa: F401
 
 ENV_VAR_PREFIX = "GBSERVER"
 
-ENV_VAR_GBSERVER_BACKEND_SERVER_NAMESPACE_PROD = (
-    ENV_VAR_PREFIX + "_BACKEND_SERVER_NAMESPACE_PROD"
-)
-ENV_VAR_GBSERVER_BACKEND_SERVER_NAMESPACE_STAGING = (
-    ENV_VAR_PREFIX + "_BACKEND_SERVER_NAMESPACE_STAGING"
-)
-ENV_VAR_GBSERVER_BACKEND_SERVER_NAMESPACE_DEV = (
-    ENV_VAR_PREFIX + "_BACKEND_SERVER_NAMESPACE_DEV"
-)
 
-BACKEND_SERVER_NAMESPACE_PROD = os.getenv(
-    ENV_VAR_GBSERVER_BACKEND_SERVER_NAMESPACE_PROD, "llm-build-prod"
-)
-BACKEND_SERVER_NAMESPACE_STAGING = os.getenv(
-    ENV_VAR_GBSERVER_BACKEND_SERVER_NAMESPACE_STAGING, "llm-build-staging"
-)
-BACKEND_SERVER_NAMESPACE_DEV = os.getenv(
-    ENV_VAR_GBSERVER_BACKEND_SERVER_NAMESPACE_DEV, "llm-build-dev"
-)
+# SSO (OIDC) authentication. Read these only through oidc_setting().
+_OIDC_PREFIX = ENV_VAR_PREFIX + "_OIDC_"
+# The provider's other endpoints come from its discovery document.
+ENV_VAR_OIDC_ISSUER = _OIDC_PREFIX + "ISSUER"
+ENV_VAR_OIDC_CLIENT_ID = _OIDC_PREFIX + "CLIENT_ID"
+ENV_VAR_OIDC_CLIENT_SECRET = _OIDC_PREFIX + "CLIENT_SECRET"
+ENV_VAR_OIDC_CALLBACK_URL = _OIDC_PREFIX + "CALLBACK_URL"
+ENV_VAR_OIDC_REMOTE_CALLBACK_URL = _OIDC_PREFIX + "REMOTE_CALLBACK_URL"
+# The id_token claim used as the gbserver username.
+ENV_VAR_OIDC_USERNAME_ATTRIBUTE = _OIDC_PREFIX + "USERNAME_ATTRIBUTE"
 
-# IBMid OIDC authentication
-ENV_VAR_IBMID_ISSUER = ENV_VAR_PREFIX + "_IBMID_ISSUER"
-ENV_VAR_IBMID_JWKS_URI = ENV_VAR_PREFIX + "_IBMID_JWKS_URI"
-ENV_VAR_IBMID_CLIENT_ID = ENV_VAR_PREFIX + "_IBMID_CLIENT_ID"
-ENV_VAR_IBMID_CLIENT_SECRET = ENV_VAR_PREFIX + "_IBMID_CLIENT_SECRET"
-ENV_VAR_IBMID_AUTHORIZE_URL = ENV_VAR_PREFIX + "_IBMID_AUTHORIZE_URL"
-ENV_VAR_IBMID_TOKEN_URL = ENV_VAR_PREFIX + "_IBMID_TOKEN_URL"
-ENV_VAR_IBMID_USERINFO_URL = ENV_VAR_PREFIX + "_IBMID_USERINFO_URL"
-ENV_VAR_IBMID_CALLBACK_URL = ENV_VAR_PREFIX + "_IBMID_CALLBACK_URL"
+_OIDC_DEFAULTS = {
+    ENV_VAR_OIDC_USERNAME_ATTRIBUTE: "email",
+}
+
+
+def oidc_setting(env_var: str) -> str:
+    """An ``ENV_VAR_OIDC_*`` setting, else its default; blank counts as unset."""
+    value = (os.environ.get(env_var) or "").strip()
+    return value or _OIDC_DEFAULTS.get(env_var, "")

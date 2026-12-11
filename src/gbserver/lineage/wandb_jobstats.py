@@ -1,25 +1,13 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 from __future__ import annotations
 
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from gbcommon.types.constants import DEFAULT_GH_DOMAIN, is_public_github
+from gbcommon.types.constants import GB_PUBLIC_REPO_NAME, GB_PUBLIC_REPO_ORG
 from gbserver.lineage.jobstats import ILineageStore
 from gbserver.lineage.mem_artifacts import LineageView, lineage_view
 from gbserver.lineage.openlineage_service import LineageService, LineageServiceFactory
@@ -37,8 +25,8 @@ from gbserver.types.status import Status
 from gbserver.utils.redaction import redact_sensitive, scrub_url_credentials
 from gbserver.utils.utils import get_uuid
 
-_LINEAGE_REPO_ORG = "ibm-granite" if is_public_github() else "granite-dot-build"
-LINEAGE_PRODUCER_URL = f"https://{DEFAULT_GH_DOMAIN}/{_LINEAGE_REPO_ORG}/granite.build"
+# OpenLineage producer: the software emitting the event, whichever host deploys it.
+LINEAGE_PRODUCER_URL = f"https://github.com/{GB_PUBLIC_REPO_ORG}/{GB_PUBLIC_REPO_NAME}"
 from gbserver.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -53,31 +41,6 @@ _STATUS_TO_EVENT_TYPE: Dict[Status, str] = {
     Status.CANCEL_REQUESTED: "RUNNING",
     Status.INVALID: "FAIL",
 }
-
-
-def _lh_uri_to_namespace_and_name(uri: str) -> Optional[Tuple[str, str]]:
-    from urllib.parse import urlparse
-
-    from gbcommon.uri.lh import LhType, LhURI
-
-    parse = urlparse(uri)
-    if parse.scheme not in LhURI.get_supported_schemes():
-        return None
-
-    lh = LhURI(parse)
-    namespace = lh.get_lh_namespace()
-    lh_type = lh.get_lh_type()
-    if lh_type == LhType.TABLE:
-        name = lh.get_lh_table_name()
-    elif lh_type == LhType.FILESET:
-        name = f"{lh.get_lh_fileset_label()}-{lh.get_lh_fileset_version()}"
-    elif lh_type == LhType.MODEL:
-        name = f"{lh.get_lh_model_label()}-{lh.get_lh_model_revision()}"
-    elif lh_type == LhType.DATASET:
-        name = lh.get_lh_dataset_name()
-    else:
-        return None
-    return namespace, name
 
 
 def _build_target_artifact_reference(
@@ -142,10 +105,6 @@ def _artifact_to_lineage_entry(
         repo_id = f"{parts.owner}/{parts.repo}"
         namespace = parts.owner
         name = repo_id
-    else:
-        lh_result = _lh_uri_to_namespace_and_name(uri)
-        if lh_result is not None:
-            namespace, name = lh_result
 
     return {
         "namespace": namespace,

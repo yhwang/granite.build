@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for ``resolve_space_resource_group_id`` (table-first + HF fallback).
 
@@ -37,7 +25,6 @@ def _make_space(name="public", hf_default_resource_group_id=None):
     return StoredSpace(
         name=name,
         git_repo_uri="http://example/repo",
-        lakehouse_namespace="lh",
         hf_default_resource_group_id=hf_default_resource_group_id,
     )
 
@@ -931,14 +918,14 @@ class TestValidateOutputPush:
         return validate_output_push("out", self._output(**kwargs))
 
     @pytest.mark.parametrize(
-        "uri", ["file:///t", "lh://a/b", "env:///abs", "cos://b/k"]
+        "uri", ["file:///t", "mem://a/b", "env:///abs", "cos://b/k"]
     )
     def test_public_on_non_hf_output_errors(self, uri):
         assert self._check(uri=uri, public=True) is not None
 
     def test_hf_block_on_non_hf_output_errors(self):
         err = self._check(
-            uri="lh://a/b",
+            uri="mem://a/b",
             store_push={"config": {"hf": {"resource_group_name": "x"}}},
         )
         assert err is not None
@@ -969,7 +956,7 @@ class TestValidateOutputPush:
 
     def test_retired_private_key_on_non_hf_output_errors(self):
         err = self._check(
-            uri="lh://a/b",
+            uri="mem://a/b",
             store_push={"config": {"hf": {"private": False}}},
         )
         assert err is not None

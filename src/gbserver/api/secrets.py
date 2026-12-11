@@ -1,38 +1,17 @@
 #!/usr/bin/env python3
 
-# Copyright Granite.secret Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 
 import base64
-import os
-from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request, status
 from pydantic import BaseModel
 
 from gbserver.spaces.user_spaces_list import user_spaces_list
-from gbserver.types.constants import (
-    ENV_VAR_IBM_SEC_MAN_API_KEY,
-    ENV_VAR_IBM_SEC_MAN_ENDPOINT,
-    PUBLIC_SPACE_NAME,
-)
-from gbserver.types.secret import MySecret
+from gbserver.storage.stored_space import StoredSpace
 from gbserver.usersecretmanager.factory import get_user_secret_manager
-from gbserver.utils.get_header_auth_token import get_header_auth_token
 from gbserver.utils.logger import get_logger
-from gbserver.utils.secretmanager import MySecretsManagerAPI
 
 logger = get_logger(__name__)
 
@@ -120,17 +99,17 @@ class _IbmSpaceSecretAdmin:
 _space_secret_manager_cache: dict = {}
 
 
-def _build_space_secret_manager(space_uri: str):
-    """Build a SpaceSecretManager from a space's space.yaml.
+def _build_space_secret_manager(space: StoredSpace):
+    """Build the SpaceSecretManager a space's space.yaml configures.
 
-    Pulls the space into a temporary directory (cleaned up on return) only to read
-    space.yaml; the resulting manager reads from its own configured location
-    (env vars / a configured secrets dir), not from the pulled copy.
+    space.yaml is read from where the space is served (a db:// snapshot, or a
+    temporary pull cleaned up on return); the manager matches on the space's
+    git repo and reads secrets from its own configured location, not the copy.
     """
     from gbserver.spaces.local_secrets_isolation import load_space_config
     from gbserver.spacesecretmanager.spacesecretmanager import SpaceSecretManager
 
-    space_config = load_space_config(space_uri)
+    space_config = load_space_config(space.get_space_uri())
 
     SpaceSecretManager.load_spacesecretmanagers()
     # space_name is space.yaml's name, not the registered name: standalone
@@ -138,7 +117,7 @@ def _build_space_secret_manager(space_uri: str):
     # local manager keys its per-space directory on this.
     return SpaceSecretManager.get_spacesecretmanager(
         secret_manager_type=space_config.secret_manager.type,
-        uri=space_uri,
+        uri=space.git_repo_uri,
         space_name=space_config.name,
         **space_config.secret_manager.config,
     )
@@ -151,34 +130,23 @@ def _get_space_secret_admin(space: dict):
     standalone mode the pluggable SpaceSecretManager configured in the space's
     space.yaml is used, so space-secret administration needs no IBM dependency.
     """
-    from gbcommon.types.gbenvconfig import is_standalone
+    from gbserver.types.deployment import is_standalone_server
 
-    if not is_standalone():
+    if not is_standalone_server():
         admin = _get_ibm_secret_manager_admin()
         group = admin.get_secret_group_for_space(space)
         if group is None:
             raise Exception("Secret group is unavailable")
         return _IbmSpaceSecretAdmin(admin, group)
 
-    space_uri = space["git_repo_uri"]
-    cache_key = (space.get("name", ""), space_uri)
+    stored = StoredSpace.model_validate(space)  # extra keys (is_admin) ignored
+    cache_key = (stored.name, stored.get_space_uri())
     manager = _space_secret_manager_cache.get(cache_key)
     if manager is None:
-        manager = _build_space_secret_manager(space_uri)
+        manager = _build_space_secret_manager(stored)
         _space_secret_manager_cache[cache_key] = manager
     return _SpaceSecretAdmin(manager, space.get("name", ""))
 
-
-secret_manager: Optional[MySecretsManagerAPI] = None
-
-sec_man_api_key = os.getenv(ENV_VAR_IBM_SEC_MAN_API_KEY, "")
-sec_man_endpoint = os.getenv(ENV_VAR_IBM_SEC_MAN_ENDPOINT, "")
-
-if sec_man_api_key != "":
-    secret_manager = MySecretsManagerAPI(
-        api_endpoint=sec_man_endpoint,
-        api_key=sec_man_api_key,
-    )
 
 secrets_api = FastAPI()
 
@@ -516,52 +484,4 @@ def delete_user_secret(request: Request, secret_name: str):
         )
     except Exception as e:
         logger.error("Failed to delete a user secret: %s", e)
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=repr(e))
-
-
-@secrets_api.get("/lakehouse/artifact_token")
-def get_artifact_key(space: str = PUBLIC_SPACE_NAME):
-    """Get a Lakehouse token for artifact upload/download"""
-    if space != PUBLIC_SPACE_NAME:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Artifact token is only available for the '{PUBLIC_SPACE_NAME}' space",
-        )
-    try:
-        from gbserver.utils.lakehouse_token_generator import (
-            generate_lakehouse_key_for_artifact,
-        )
-
-        lakehouse_token = generate_lakehouse_key_for_artifact(space)
-        return {"lakehouse_token": lakehouse_token}
-    except Exception as e:
-        logger.error("failed to get a Lakehouse token error: %s", e)
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=repr(e))
-
-
-@secrets_api.get("/lakehouse/user_token")
-def get_user_key(request: Request):
-    """Get a Lakehouse token using user token"""
-    try:
-        user_token = get_header_auth_token(request.headers.get("authorization", ""))
-
-        user = request.state.data.get("user")
-        auth_provider = getattr(user, "auth_provider", "github") if user else "github"
-
-        if auth_provider == "ibmid":
-            from gbserver.utils.lakehouse_token_generator import (
-                generate_lakehouse_key_from_ibmid_token,
-            )
-
-            lakehouse_token = generate_lakehouse_key_from_ibmid_token(user_token)
-        else:
-            from gbserver.utils.lakehouse_token_generator import (
-                generate_lakehouse_key_from_user_token,
-            )
-
-            lakehouse_token = generate_lakehouse_key_from_user_token(user_token)
-
-        return {"lakehouse_token": lakehouse_token}
-    except Exception as e:
-        logger.error("failed to get a Lakehouse token error: %s", e)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=repr(e))

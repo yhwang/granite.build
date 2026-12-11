@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 import itertools
 import threading
 import time
@@ -7,25 +9,26 @@ import click
 from requests.exceptions import ConnectionError
 
 from gbcli.client import GBClient
+from gbcli.commands.common_options import context_option
+from gbcli.services import service_context
 from gbcli.utils.click_utils import FileOrStringParamType
-from gbcli.utils.gbconstants import PROJECT_NAME
-from gbcli.utils.gbcredentials import GBCredentials
+from gbcli.utils.context import ContextError, cli_config, github_domain
+from gbcli.utils.gbconstants import PROJECT_NAME, SSO_REDIRECT_PORT
+from gbcli.utils.gbcredentials import SSO_PROVIDER, GBCredentials
 from gbcli.utils.gbserver_errors import GBServerHTTPError
-from gbcli.utils.utils import check_runnable_browser
+from gbcli.utils.utils import check_runnable_browser, local_browser_unavailable_reason
 from gbcommon.types.constants import get_gh_credentials_section
-from gbcommon.types.gbenvconfig import is_standalone
 
 # Maps user-facing provider names to internal credential keys.
 # Multiple synonyms may map to the same internal value.
 _PROVIDER_TO_INTERNAL = {
     "github": "github",
-    "sso": "ibmid",
-    "ibmid": "ibmid",
+    "sso": SSO_PROVIDER,
     "gbserver": "apikey",
     "apikey": "apikey",
 }
 # Canonical display name for each internal value.
-_INTERNAL_TO_DISPLAY = {"github": "github", "ibmid": "sso", "apikey": "apikey"}
+_INTERNAL_TO_DISPLAY = {"github": "github", SSO_PROVIDER: "sso", "apikey": "apikey"}
 
 
 def str_exc_chain(exc) -> str:
@@ -86,60 +89,157 @@ def cli(ctx):
     type=FileOrStringParamType(),
 )
 @click.option(
-    "--gbserver",
+    "--api-key",
+    "use_api_key",
     is_flag=True,
     default=False,
-    help="Login to a standalone gbserver using API credentials (GBSERVER_API_USER / GBSERVER_API_KEY).",
+    help="Login with gbserver API credentials (GBSERVER_API_USER / GBSERVER_API_KEY).",
 )
 @click.option(
     "--sso",
-    is_flag=False,
-    flag_value="ibm",
-    type=click.Choice(["ibm"], case_sensitive=False),
+    is_flag=True,
+    default=False,
+    help="Login via the gbserver's SSO (OIDC) provider.",
+)
+@click.option(
+    "--remote",
+    is_flag=True,
+    default=False,
+    help="With --sso, when the CLI can't receive the browser redirect (e.g. over SSH): "
+    "sign in on any device and paste the verification code.",
+)
+@click.option(
+    "--redirect-port",
+    type=click.IntRange(1, 65535),
     default=None,
-    help="Login via SSO provider (default: ibm). Use 'ibm' for IBMid OIDC authentication.",
+    help=f"With --sso: local port for the browser redirect (default: {SSO_REDIRECT_PORT}); "
+    "must match the SSO provider's registration.",
+)
+@click.option(
+    "--server",
+    default=None,
+    help="The gbserver to log in to (https://...). Saves it as a context and "
+    "switches to it.",
+)
+@click.option(
+    "--context",
+    "context_name",
+    default=None,
+    help="With --server: the context name (default: the server's deployment name). "
+    "Without: the existing context to log in to again.",
 )
 @click.pass_context
-def login(ctx, token, gbserver, sso):
-    """Login"""
+def login(
+    ctx,
+    token,
+    use_api_key,
+    sso,
+    remote,
+    redirect_port,
+    server,
+    context_name,
+):
+    """Login, optionally to a new server (--server)."""
     # Validate mutually exclusive options
-    selected = sum([bool(token), gbserver, bool(sso)])
+    selected = sum([bool(token), use_api_key, sso])
     if selected > 1:
         click.echo(
-            "Error: --token, --gbserver, and --sso are mutually exclusive.",
+            "Error: --token, --api-key, and --sso are mutually exclusive.",
             err=True,
         )
         ctx.exit(1)
         return
-
-    auth_client = GBClient.Auth()
-
-    # ---- IBMid SSO flow ----
-    if sso == "ibm":
-        click.echo(f"🔒 {PROJECT_NAME} IBMid SSO login")
-        try:
-            runnable_browser = check_runnable_browser()
-
-            def _open_browser(url):
-                if runnable_browser and click.confirm(
-                    "Open the browser?", default=True
-                ):
-                    webbrowser.open(url)
-                else:
-                    click.echo(f"Open this link in the browser: {url}")
-                click.echo("Waiting for IBMid authentication...")
-
-            user_login = auth_client.login_ibmid(open_browser=_open_browser)
-            click.echo(f"Logged in as " + click.style(user_login, bold=True))
-            click.echo("✅ IBMid authentication is successful!")
-        except Exception as e:
-            click.echo(f"\n{str_exc_chain(e)}", err=True)
-            click.echo("❌ IBMid authentication failed!", err=True)
-            ctx.exit(1)
+    if (remote or redirect_port is not None) and not sso:
+        click.echo("Error: --remote and --redirect-port require --sso.", err=True)
+        ctx.exit(1)
+        return
+    if remote and redirect_port is not None:
+        click.echo("Error: --redirect-port does not apply with --remote.", err=True)
+        ctx.exit(1)
         return
 
+    requested = (
+        "sso" if sso else "apikey" if use_api_key else "github" if token else None
+    )
+    try:
+        target = service_context.prepare_login(server, context_name)
+        chosen = service_context.choose_provider(target, requested)
+    except ContextError as e:
+        click.echo(f"❌ Error: {e}", err=True)
+        ctx.exit(1)
+        return
+    sso, use_api_key = chosen == "sso", chosen == "apikey"
+
+    with service_context.logging_in(target):
+        ok = _login_flow(ctx, token, use_api_key, sso, remote, redirect_port)
+    if ok:
+        for message in service_context.finish_login(target, switch=bool(server)):
+            click.echo(message)
+
+
+def _login_flow(ctx, token, use_api_key, sso, remote, redirect_port) -> bool:
+    """Run one provider's login against the active context; True on success."""
+    auth_client = GBClient.Auth()
+
+    # ---- SSO flow ----
+    if sso:
+        click.echo(f"🔒 {PROJECT_NAME} SSO login")
+        if not remote:
+            reason = local_browser_unavailable_reason()
+            if reason:
+                click.echo(
+                    f"Error: can't receive the login redirect here ({reason}). "
+                    "Use 'gb auth login --sso --remote', or set BROWSER if the "
+                    "redirect can reach this machine (e.g. SSH port forwarding).",
+                    err=True,
+                )
+                ctx.exit(1)
+                return False
+        try:
+            if remote:
+
+                def _show_url(url):
+                    click.echo("Open this link in a browser on any device:")
+                    click.echo(f"\n{url}\n")
+
+                def _read_code():
+                    # Hidden like `gb secret` values: the code signs you in.
+                    return click.prompt(
+                        "Paste the verification code shown after sign-in",
+                        type=str,
+                        hide_input=True,
+                    )
+
+                user_login = auth_client.login_sso(
+                    open_browser=_show_url, remote=True, read_code=_read_code
+                )
+            else:
+
+                def _open_browser(url):
+                    if click.confirm("Open the browser?", default=True):
+                        webbrowser.open(url)
+                    else:
+                        click.echo(f"Open this link in the browser: {url}")
+                    click.echo(
+                        "Waiting for SSO authentication... "
+                        "(if the browser runs on another machine, use --remote)"
+                    )
+
+                user_login = auth_client.login_sso(
+                    open_browser=_open_browser, redirect_port=redirect_port
+                )
+            click.echo(f"Logged in as " + click.style(user_login, bold=True))
+            click.echo("✅ SSO authentication is successful!")
+        except click.exceptions.Abort:
+            raise  # Ctrl-C/EOF at a prompt: click prints "Aborted!"
+        except Exception as e:
+            click.echo(f"\n{str_exc_chain(e)}", err=True)
+            click.echo("❌ SSO authentication failed!", err=True)
+            ctx.exit(1)
+        return True
+
     # ---- gbserver API key flow ----
-    if gbserver:
+    if use_api_key:
         click.echo(f"🔒 {PROJECT_NAME} gbserver login")
         try:
             api_user = click.prompt("GBSERVER_API_USER", type=str)
@@ -153,7 +253,7 @@ def login(ctx, token, gbserver, sso):
             click.echo(f"\n{str_exc_chain(e)}", err=True)
             click.echo("❌ gbserver authentication failed!", err=True)
             ctx.exit(1)
-        return
+        return True
 
     # ---- GitHub flow (default) ----
     click.echo(f"🔒 {PROJECT_NAME} login")
@@ -166,7 +266,7 @@ def login(ctx, token, gbserver, sso):
                 hide_input=True,
                 confirmation_prompt=True,
             )
-            click.echo("Initiating IBM GitHub Token verification")
+            click.echo("Initiating GitHub Token verification")
             user_login = auth_client.login_github_with_token(new_token)
 
             click.echo(f"Logged in as " + click.style(user_login, bold=True))
@@ -175,7 +275,7 @@ def login(ctx, token, gbserver, sso):
 
             click.echo(f"Logged in as " + click.style(user_login, bold=True))
         else:
-            click.echo("(1/2) Initiating IBM GitHub authorization")
+            click.echo("(1/2) Initiating GitHub authorization")
             user_token = auth_client.github_token()
 
             runnable_browser = check_runnable_browser()
@@ -202,7 +302,8 @@ def login(ctx, token, gbserver, sso):
 
             click.echo(f"(2/2) Logged in as " + click.style(user_login, bold=True))
 
-        click.echo("✅ IBM GitHub authentication is successful!")
+        click.echo("✅ GitHub authentication is successful!")
+        return True
     except GBServerHTTPError as e:
         click.echo(f"\n❌ github returned '{e.status_code} {e.detail}'", err=True)
     except ConnectionError:
@@ -212,19 +313,19 @@ def login(ctx, token, gbserver, sso):
         )
     except Exception as e:
         click.echo(f"\n{str_exc_chain(e)}", err=True)
-        click.echo("❌ IBM GitHub authentication failed!", err=True)
+        click.echo("❌ GitHub authentication failed!", err=True)
         ctx.exit(1)  # Exit with a non-zero status
+    return False
 
 
 @cli.command("provider")
+@context_option
 @click.option(
     "--set",
     "set_provider",
-    type=click.Choice(
-        ["github", "sso", "ibmid", "gbserver", "apikey"], case_sensitive=False
-    ),
+    type=click.Choice(["github", "sso", "gbserver", "apikey"], case_sensitive=False),
     default=None,
-    help="Set the default authentication provider (sso/ibmid for IBMid, gbserver/apikey for API key).",
+    help="Set the default authentication provider (gbserver/apikey for API key).",
 )
 @click.pass_context
 def provider(ctx, set_provider):
@@ -233,10 +334,10 @@ def provider(ctx, set_provider):
 
     if set_provider is None:
         # Show current provider
-        if is_standalone():
+        if cli_config().api_key_only:
             raw = "apikey"
         else:
-            raw = creds.get("default_provider", section="user") or "github"
+            raw = creds.provider or "github"
         display_name = _INTERNAL_TO_DISPLAY.get(raw, raw)
         login = _get_provider_login(creds, raw)
         click.echo(f"Provider: {display_name}")
@@ -248,9 +349,9 @@ def provider(ctx, set_provider):
     internal = _PROVIDER_TO_INTERNAL[set_provider.lower()]
 
     # Verify credentials exist for the target provider
-    if internal == "ibmid" and not creds.check_ibmid_values():
+    if internal == SSO_PROVIDER and not creds.check_sso_values():
         click.echo(
-            "Error: No IBMid credentials found. Run 'auth login --sso' first.",
+            "Error: No SSO credentials found. Run 'auth login --sso' first.",
             err=True,
         )
         ctx.exit(1)
@@ -264,13 +365,13 @@ def provider(ctx, set_provider):
         return
     if internal == "apikey" and not creds.check_gbserver_values():
         click.echo(
-            "Error: No gbserver credentials found. Run 'auth login --gbserver' first.",
+            "Error: No gbserver credentials found. Run 'auth login --api-key' first.",
             err=True,
         )
         ctx.exit(1)
         return
 
-    creds.set("default_provider", internal, section="user")
+    creds.set_provider(internal)
     creds.save()
     display_name = _INTERNAL_TO_DISPLAY.get(internal, internal)
     click.echo(f"Default provider set to: {display_name}")
@@ -278,18 +379,21 @@ def provider(ctx, set_provider):
 
 def _get_provider_login(creds: GBCredentials, internal_provider: str) -> str:
     """Return the login name for the given internal provider, or empty string."""
-    if internal_provider == "ibmid":
-        return creds.get("login", section="user.ibmid") or ""
+    if internal_provider == SSO_PROVIDER:
+        return creds.get("login", section=creds.sso_section) or ""
     if internal_provider == "github":
-        return creds.get("login", section=get_gh_credentials_section()) or ""
+        return (
+            creds.get("login", section=get_gh_credentials_section(github_domain()))
+            or ""
+        )
     if internal_provider == "apikey":
-        return creds.get("login", section="user.gbserver") or ""
+        return creds.get("login", section=creds.apikey_section) or ""
     return ""
 
 
 def _has_github_credentials(creds: GBCredentials) -> bool:
     """Check if GitHub credentials exist (without network validation)."""
-    gh_section = get_gh_credentials_section()
+    gh_section = get_gh_credentials_section(github_domain())
     fields = [
         creds.get("token", section=gh_section),
         creds.get("login", section=gh_section),

@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 Tests for the low-level transport retry installer.
@@ -38,7 +26,7 @@ except ImportError:  # aiohttp < 3.10
     HAS_DNS_ERROR = False
 from aiohttp.connector import TCPConnector
 
-# kubernetes_asyncio lives in the optional ``ibm`` extra and is absent in
+# kubernetes_asyncio lives in the optional ``thirdparty`` extra and is absent in
 # lightweight environments (e.g. the quick-test CI matrix). HAS_K8S / requires_k8s
 # are shared via libgbtest.constants; import the client symbols this module uses
 # directly, guarded by HAS_K8S so it still collects when the extra is absent.
@@ -117,7 +105,7 @@ class TestInstall:
     ) -> None:
         """A seam whose library is not installed is skipped, not fatal.
 
-        kubernetes_asyncio lives in the optional ``ibm`` extra and is absent in
+        kubernetes_asyncio lives in the optional ``thirdparty`` extra and is absent in
         lightweight environments (e.g. the quick-test CI matrix). The installer
         must still wrap the aiohttp seam and not raise.
         """

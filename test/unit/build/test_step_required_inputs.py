@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """A target that does not bind a step's required inputs fails build validation (#453).
 
@@ -28,25 +16,27 @@ import pathlib
 
 import pytest
 import yaml
+from libgbtest.site_template import render_templated_home
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 ASSETS_DIR = REPO_ROOT / "configurations" / "assets"
+TEMPLATES_DIR = REPO_ROOT / "configurations" / "templates" / "environments"
 LOCAL_SPACE = REPO_ROOT / "configurations" / "spaces" / "local"
 
-_LSF_ENV = "space://environments/skypilot/lsf/ibm-bluevela"
+_LSF_ENV = "space://home/environments/skypilot-lsf"
 _BASH_ENV = "space://environments/bash"
 
 # step path (under space://steps/) -> the environment it is resolved in
 STEPS = {
-    "distill/tokenizer-align": _LSF_ENV,
-    "distill/corpus-prep": _LSF_ENV,
-    "distill/corpus-pin-check": _LSF_ENV,
-    "distill/sft": _LSF_ENV,
-    "distill/gold": _LSF_ENV,
-    "distill/eval": _LSF_ENV,
-    "distill/hf-export": _LSF_ENV,
-    "distill/logit-precompute": _LSF_ENV,
-    "distill/vllm-server": _LSF_ENV,
+    "train/distill/tokenizer-align": _LSF_ENV,
+    "train/distill/data-prep": _LSF_ENV,
+    "train/distill/data-validate": _LSF_ENV,
+    "train/distill/student-sft": _LSF_ENV,
+    "train/distill/logit-distill": _LSF_ENV,
+    "train/distill/teacher-divergence": _LSF_ENV,
+    "aux/hf-export": _LSF_ENV,
+    "train/distill/teacher-logits": _LSF_ENV,
+    "train/distill/student-rollout-generator": _LSF_ENV,
     "inference": _BASH_ENV,
     "inference-lora": _BASH_ENV,
     "lora-finetune": _BASH_ENV,
@@ -56,6 +46,9 @@ STEPS = {
 def _step_yaml(step: str, env: str) -> dict:
     env_dir = env.removeprefix("space://")
     path = ASSETS_DIR / env_dir / "steps" / step / "step.yaml"
+    if env_dir.startswith("home/environments/"):  # a templated env's own steps
+        name = env_dir.removeprefix("home/environments/")
+        path = TEMPLATES_DIR / name / "steps" / step / "step.yaml"
     if not path.is_file():  # environment-agnostic steps live one level up
         path = ASSETS_DIR / "environments" / "skypilot" / "steps" / step / "step.yaml"
     return yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -65,7 +58,9 @@ def _build(tmp_path, monkeypatch, step: str, env: str, inputs: dict):
     from gbserver.build.build import Build
     from gbserver.build.space import Space
 
-    monkeypatch.setenv("GB_HOME_DIR", str(tmp_path / "gb_home"))
+    # The LSF steps run on space://home/environments/skypilot-lsf, which the local
+    # space finds through its file://$GB_HOME/configurations/assets base.
+    monkeypatch.setenv("GB_HOME_DIR", str(render_templated_home(tmp_path / "gb_home")))
     declared = _step_yaml(step, env)
     outputs = {
         name: {"type": spec["type"]}
@@ -123,18 +118,18 @@ def test_a_missing_required_input_fails_validation(tmp_path, monkeypatch, step):
 
 
 def _gold_beside(tmp_path, monkeypatch, gold_inputs: dict, producer: tuple):
-    """distill/gold with its required inputs as uris, overridden by `gold_inputs`,
+    """train/distill/logit-distill with its required inputs as uris, overridden by `gold_inputs`,
     beside a `producer` (name, step, outputs) target whose output a binding can name."""
     from gbserver.build.build import Build
     from gbserver.build.space import Space
 
-    monkeypatch.setenv("GB_HOME_DIR", str(tmp_path / "gb_home"))
+    monkeypatch.setenv("GB_HOME_DIR", str(render_templated_home(tmp_path / "gb_home")))
     build_dir = tmp_path / "build"
     build_dir.mkdir()
     gold = {
         "environment_uri": _LSF_ENV,
-        "inputs": {**_bound("distill/gold", _LSF_ENV), **gold_inputs},
-        "steps": [{"step_uri": "space://steps/distill/gold"}],
+        "inputs": {**_bound("train/distill/logit-distill", _LSF_ENV), **gold_inputs},
+        "steps": [{"step_uri": "space://steps/train/distill/logit-distill"}],
     }
     name, step, outputs = producer
     produced = {
@@ -162,12 +157,12 @@ def _gold_beside(tmp_path, monkeypatch, gold_inputs: dict, producer: tuple):
 
 _VLLM_SERVER = (
     "server",
-    "distill/vllm-server",
+    "train/distill/student-rollout-generator",
     {"vllm_url": {"uri": "mem://vllm-url"}},
 )
 _CORPUS_PREP = (
     "prep",
-    "distill/corpus-prep",
+    "train/distill/data-prep",
     {"corpus": {"uri": "mem://corpus", "type": "dataset"}},
 )
 

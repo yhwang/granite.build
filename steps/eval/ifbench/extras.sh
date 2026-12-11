@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 # IFBench's evaluator code, where NeMo-Skills' ifbench evaluator runs it
 # (`cd /opt/benchmarks/IFBench && python -m run_eval`), set up the way ns's own
 # image does (dockerfiles/Dockerfile.nemo-skills at the pinned ns commit): the
@@ -28,4 +30,7 @@ for pkg in tokenizers/punkt tokenizers/punkt_tab corpora/stopwords taggers/avera
     python3 -m zipfile -e /tmp/nltk.zip "$nltk/$(dirname "$pkg")"
     rm /tmp/nltk.zip
 done
-chmod -R a+rX /opt/benchmarks "$nltk"
+# go-w on the nltk data: nltk (3.10.4 on) reads no data from a directory or file that
+# is group- or world-writable.
+chmod -R a+rX /opt/benchmarks
+chmod -R a+rX,go-w "$nltk"

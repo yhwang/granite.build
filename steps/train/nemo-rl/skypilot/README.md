@@ -70,7 +70,7 @@ only entrypoint into the image) so they can pin the exact argv the step emits:
 | `test_nemo_rl_run_sh.py` | Hydra override order, `cluster.gpus_per_node` from `SKYPILOT_NUM_GPUS_PER_NODE`, a fresh checkpoint dir per run, `output_path` and the staged, re-run-safe conversion, converter argv, `hf upload` argv (private by default), and the artifact marker against the shipped monitor's regexes |
 | `test_v2_save_format.py` | the V2-only `torch_save` override, resolved in the driver's process through NeMo-RL's own loader (config + overrides) |
 | `test_nemo_rl_guard_sh.py` | binding-path rejections on the node (empty or unrendered `base_model`/`dataset`, a dataset without its key) |
-| `test_nemo_rl_step_render.py` | the rendered template: render-time config validation (missing keys, bad `output`, `num_nodes != 1`), GPUs left to the build, image ref (including `.sqsh`), guard/run argv |
+| `test_nemo_rl_step_render.py` | the rendered template: render-time config validation (missing keys, bad `output`), the `single_node` declaration gbserver enforces, GPUs left to the build, image ref (including `.sqsh`), guard/run argv |
 | `test_exemplar_build.py` | every shipped build.yaml (exemplar and both cluster fixtures) against the step contract |
 | `test_clearml_launch.py` | ClearML enablement (`auto`/`on`/`off`), and that the driver runs as `python examples/run_x.py` would (argv, `sys.path[0]`) |
 | `test_clearml_rule_parity.py` | the bash install rule (`uv --with clearml`) and the Python import rule agree on every mode × credential combination |
@@ -90,26 +90,25 @@ can succeed (see the last bullet). To run it:
   space**: `~/.granite.build/space_secrets/public/` (`make space` names it `public`,
   common.mk's `SPACE_NAME` default). Files placed directly in `space_secrets/` are
   ignored. Runbook: `docs/environments/skypilot-aws.md`.
-- `GB_ENVIRONMENT=STANDALONE`, as `make extended-tests` sets. Under the default
-  `DEV`, gbserver records lineage to WandB, which is not configured here, and the
-  test fails with "created 0 JobStats".
-- For the Hub push: a write-capable `HF_TOKEN` plus
-  `GBTEST_SPS_ENABLE_ENV_VAR_OVERRIDE=true`. Without both the test skips: the test
-  setup would replace the token with a read-only one, and the push would fail with
-  403 after the whole training run. The skip cannot check write access itself (no
-  network at collection time), so a read-only token still fails at the push.
+- A standalone server (the default, as `make extended-tests` runs). A shared
+  server records lineage to WandB, which is not configured here, and the test fails
+  with "created 0 JobStats".
+- For the Hub push: a write-capable `HF_TOKEN`. Without one the test skips, rather
+  than fail with 403 after the whole training run. The skip cannot check write
+  access itself (no network at collection time), so a read-only token still fails
+  at the push.
 
 ### slurm-sft (real BlueVela SLURM)
 
 Marked `ibm`. Skips unless the BlueVela key for the shared `granitebuild` functional
-ID is at `~/.ssh/ibm-bluevela.key` (mode 600, no passphrase), and skips on SPS CI. It
-runs against `space://environments/skypilot/slurm/bluevela` and needs:
+ID is at `~/.ssh/ibm-bluevela.key` (mode 600, no passphrase), and skips on CI. It
+runs against `space://home/environments/skypilot-slurm` and needs:
 
 - The step's image in bluevela's shared image cache
   (`/proj/granite-build/g4os/enroot/`, see "SLURM launches from a cached image"
   below). A cold cache adds a ~72 min import that the 90-minute timeout does not
   cover; warm it with one longer run.
-- `GB_ENVIRONMENT=STANDALONE`, for the same lineage reason as aws-sft.
+- A standalone server, for the same lineage reason as aws-sft.
 
 ## Why the step looks the way it does
 
@@ -178,7 +177,7 @@ where the cluster forces it:
 
 | | aws-sft | slurm-sft |
 |---|---|---|
-| environment | `skypilot/aws` | `skypilot/slurm/bluevela` |
+| environment | `skypilot/aws` | `home/environments/skypilot-slurm` |
 | image | NGC registry ref (pulled at launch) | same ref, launched from the environment's shared `.sqsh` cache |
 | GPU | `A10G:1` | `H200:1` (the environment pins `h200`) |
 | `step_count` | 1 (aws stages `hf://` inline) | 2 (separate hfpull step) |

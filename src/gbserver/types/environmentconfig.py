@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 The environment type.
@@ -116,10 +104,30 @@ class AwsCredentialProfile(Config):
     aws_session_token: Optional[str] = None
 
 
+class KubeConfigEntry(Config):
+    """One Kubernetes context whose credentials a Skypilot environment supplies.
+
+    gbserver writes the context (with its cluster and user) from the named
+    kubeconfig secret into a kubeconfig file of the environment instance's own,
+    which only that instance's SkyPilot requests carry (see
+    ``gbserver.environment.skypilot_kube``). The context must also be pinned in
+    the environment's ``cloud_config`` ``allowed_contexts`` (or set to ``all``).
+
+    Attributes:
+        context: The context name, as it appears in the kubeconfig secret.
+        kubeconfig: Name of the space secret holding a kubeconfig (YAML) that
+            defines ``context``. Only the secret *name* appears in
+            environment.yaml.
+    """
+
+    context: str
+    kubeconfig: str
+
+
 class StoreLoad(Config):
     # Type of the ``pull`` entries on an assetstore (the input side). ``mode``
     # selects *how* an asset is loaded, but this is only meaningful in k8s
-    # (afm_mount/cos_mount/cos_pull/dmf_pull/hf_pull branch there). Every other
+    # (afm_mount/cos_mount/cos_pull/hf_pull branch there). Every other
     # environment dispatches by store *type* and ignores ``mode``; the preferred
     # value is ``"default"`` (or unset), and non-default values are accepted for
     # backwards compatibility but log a deprecation warning
@@ -186,6 +194,11 @@ class EnvironmentConfig(Config):
             in it (exact string match).  Any string is accepted — there is no
             predefined set.  When unset, the environment matches only steps that
             declare no ``subtypes`` (steps with an empty list are universal).
+        variables: Optional string values a build's step config can reference as
+            ``{{ environment.variables.NAME }}``, like a space's ``variables``. They
+            let a build name site values (a partition, a GPU type) without hard-coding
+            them. A reference to a name the environment doesn't define fails the
+            target before launch.
     """
 
     name: str
@@ -193,6 +206,7 @@ class EnvironmentConfig(Config):
     config: Dict = Field(default_factory=dict)
     assetstores: List[AssetStoreEnvironmentConfig] = Field(default_factory=list)
     subtype: Optional[str] = None
+    variables: Optional[Dict[str, str]] = Field(default=None)
 
     @model_validator(mode="after")
     def _validate_slurm_image_cache(self) -> "EnvironmentConfig":
@@ -211,8 +225,8 @@ class EnvironmentConfig(Config):
     def _validate_slurm_gpu_sbatch_directives(self) -> "EnvironmentConfig":
         """Reject a non-boolean ``slurm_gpu_sbatch_directives`` at load time.
 
-        The key is optional (off by default; the ibm-bluevela environment sets
-        it true), but when set it must be a bool — a typo like ``flase`` would
+        The key is optional (off by default; the ``skypilot-slurm`` environment
+        template sets it true), but when set it must be a bool — a typo like ``flase`` would
         otherwise silently never opt the environment in.
         """
         raw = (self.config or {}).get("slurm_gpu_sbatch_directives")

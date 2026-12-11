@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 Low-level transport retries for aiohttp and kubernetes_asyncio.
@@ -237,7 +225,7 @@ def _is_retryable_api_status(exc: BaseException, method: Optional[str] = None) -
     the full transient set — the install site always passes the real verb, so
     write-gating holds there; None is for classification without a request.
 
-    ``kubernetes_asyncio`` is in the optional ``ibm`` extra, so its exception
+    ``kubernetes_asyncio`` is in the optional ``thirdparty`` extra, so its exception
     type is imported lazily.
     """
     try:
@@ -374,8 +362,8 @@ def install_transport_retries() -> None:
 
     Each seam is wrapped independently and skipped if its library is not
     installed. ``kubernetes_asyncio`` in particular lives in the optional
-    ``ibm`` extra, so it is absent in lightweight environments (e.g. the
-    quick-test CI matrix); a missing library is logged and ignored rather than
+    ``thirdparty`` extra, so it is absent in lightweight environments (e.g. a
+    ``standalone``-only install); a missing library is logged and ignored rather than
     raised, since there is nothing to wrap.
     """
     global _INSTALLED  # pylint: disable=global-statement

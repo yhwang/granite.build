@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for the entry-point plugin discovery mechanism.
 
@@ -762,11 +750,11 @@ def test_auth_provider_build_list_multi_order(
     monkeypatch, auth_provider_registry_snapshot
 ):
     """build_provider_list preserves the JWT-before-opaque order for 'multi'."""
-    monkeypatch.setenv("GBSERVER_IBMID_CLIENT_ID", "test-id")
+    monkeypatch.setenv("GBSERVER_OIDC_ISSUER", "https://idp.example.com")
     _patch_entry_points(monkeypatch, {})
 
     providers = auth_provider_registry_snapshot.build_provider_list("multi")
-    assert [p.provider_name for p in providers] == ["ibmid", "github"]
+    assert [p.provider_name for p in providers] == ["oidc", "github"]
 
 
 # ---------------------------------------------------------------------------
@@ -1018,15 +1006,14 @@ def test_cli_hidden_name_blocked_case_insensitively(
 def test_auth_build_list_skips_unregistered_name(
     monkeypatch, auth_provider_registry_snapshot
 ):
-    """A mode naming an unregistered provider degrades gracefully, not KeyError."""
+    """A mode naming an unregistered provider builds no providers (so its
+    requests are rejected) rather than raising KeyError mid-request."""
     _patch_entry_points(monkeypatch, {})
     ap = auth_provider_registry_snapshot
     # Force a mode that references a name absent from the registry.
     monkeypatch.setitem(ap._AUTH_MODES, "broken", ["nonexistent"])
 
-    # Falls back to github rather than raising KeyError mid-request.
-    providers = ap.build_provider_list("broken")
-    assert [p.provider_name for p in providers] == ["github"]
+    assert ap.build_provider_list("broken") == []
 
 
 def test_cli_non_command_plugin_rejected(

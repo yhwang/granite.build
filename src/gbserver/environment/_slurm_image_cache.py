@@ -1,22 +1,10 @@
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Shared ``.sqsh`` cache for SLURM container images (issue #559).
 
 Given a registry ``image_id``, SkyPilot's SLURM driver hands Pyxis
 ``registry#path`` and Pyxis runs a full ``enroot import`` inside the job's
-allocation, then discards the result. On BlueVela that is ~22 minutes per
+allocation, then discards the result. On one cluster that was ~22 minutes per
 launch with the GPU idle, repeated for every launch of the same image. The
 driver already passes an ``image_id`` ending in ``.sqsh`` straight to Pyxis,
 so the fix is to make that file exist, once, on shared storage:
@@ -116,7 +104,7 @@ _SSH_OPTIONS = (
 # ~/.ssh/known_hosts fails every check with "Host key verification failed".
 KNOWN_HOSTS_FILENAME = "gbserver_known_hosts"
 
-# The 20 GB nemo-rl image took 72 min to import on BlueVela's cpu partition,
+# The 20 GB nemo-rl image took 72 min to import on a cluster's cpu partition,
 # nearly all of it download and extract, so the job gets 3 hours.
 _DEFAULT_IMPORT_SBATCH: Dict[str, Any] = {
     "cpus-per-task": 16,

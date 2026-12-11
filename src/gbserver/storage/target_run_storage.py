@@ -1,20 +1,8 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, List, Optional, Self, Tuple
 
 from gbserver.storage.storage import (
@@ -103,6 +91,17 @@ class BaseStoredTargetRunStorage(
         }
         json = item.model_dump(include=fields_to_include)
         json["status"] = item.status.name
+        if item.finished_at is not None:
+            # The column is a sort-only copy; the JSON blob keeps the original
+            # offset and is what the item is rebuilt from. SQLite stores
+            # DateTime(timezone=True) as wall-clock text with the offset dropped
+            # and sorts it as text, so a local-offset value (get_time()) orders by
+            # wall-clock reading, not instant. Writing UTC makes text order match
+            # instant order on SQLite (Postgres is unaffected). Write side only:
+            # rows written before this keep their local text and are never
+            # reinterpreted on read. A naive value is taken as local, matching
+            # as_aware in the lineage reconciler. (#279)
+            json["finished_at"] = item.finished_at.astimezone(timezone.utc)
         return json
 
     @classmethod

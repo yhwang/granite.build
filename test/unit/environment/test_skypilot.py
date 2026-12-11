@@ -1,6 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+
 import asyncio
 import logging
 import re
+import threading
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -48,7 +52,7 @@ def skypilot_standalone():
     sources are passed through; elsewhere they are refused (see
     TestHostedMountSources).
     """
-    with patch("gbserver.environment.skypilot.is_standalone", return_value=True):
+    with patch("gbserver.environment.skypilot.is_standalone_server", return_value=True):
         yield
 
 
@@ -178,7 +182,9 @@ class TestHostedMountSources:
 
     @pytest.fixture(autouse=True)
     def _hosted(self):
-        with patch("gbserver.environment.skypilot.is_standalone", return_value=False):
+        with patch(
+            "gbserver.environment.skypilot.is_standalone_server", return_value=False
+        ):
             yield
 
     @pytest.mark.parametrize(
@@ -1001,6 +1007,268 @@ class TestLaunchSkypilot:
                 config={"compute_config": {"num_gpus_per_node": 2}},
             )
         assert "num_gpus_per_node=2" not in caplog.text
+
+    @staticmethod
+    def _slurm_fit(tracks_memory=True, max_mem_per_cpu_mb=8192):
+        """Patch the two SLURM probes the #749 fit makes."""
+        tracks = patch(
+            "gbserver.environment.skypilot._slurm_tracks_memory",
+            return_value=tracks_memory,
+        )
+        limit = patch(
+            "gbserver.environment.skypilot._slurm_max_mem_per_cpu_mb",
+            return_value=max_mem_per_cpu_mb,
+        )
+        return tracks, limit
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "resources",
+        [
+            {"infra": "slurm/mycluster/batch", "cpus": 4, "memory": 64},
+            {"infra": "slurm/mycluster", "zone": "batch", "cpus": 4, "memory": 64},
+            # A size with a unit is read the way SkyPilot reads it.
+            {"infra": "slurm/mycluster/batch", "cpus": 4, "memory": "64GB"},
+        ],
+        ids=["partition-in-infra", "partition-as-zone", "unit"],
+    )
+    async def test_slurm_memory_above_cpus_times_limit_raises_cpus(
+        self, skypilot_env, resources, caplog
+    ):
+        """Issue #749: 4 CPUs and 64 GB on a partition with MaxMemPerCPU=8192
+        is granted 8 CPUs by Slurm, and the container-setup srun aborts on the
+        mismatch. The request goes out with the 8 CPUs Slurm would grant."""
+        tracks, limit = self._slurm_fit()
+        with tracks as tracks_probe, limit as limit_probe:
+            kwargs = await self._launch_and_capture_resources(
+                skypilot_env,
+                launcher_config={"run": "echo hi", "resources": resources},
+                config={},
+            )
+        tracks_probe.assert_called_once_with("mycluster")
+        limit_probe.assert_called_once_with("mycluster", "batch")
+        assert kwargs.get("cpus") == 8
+        assert kwargs.get("memory") == resources["memory"]
+        assert "raising cpus from 4 to 8" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_slurm_unset_cpus_names_skypilots_default(self, skypilot_env, caplog):
+        """With no cpus in the request, the warning says the 2 was SkyPilot's
+        default, not something the user asked for."""
+        tracks, limit = self._slurm_fit()
+        with tracks, limit:
+            kwargs = await self._launch_and_capture_resources(
+                skypilot_env,
+                launcher_config={
+                    "run": "echo hi",
+                    "resources": {"infra": "slurm/mycluster/batch", "memory": 64},
+                },
+                config={},
+            )
+        assert kwargs.get("cpus") == 8
+        assert "setting cpus to 8 (above SkyPilot's default of 2)" in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "tracks_memory, max_mem_per_cpu_mb, memory",
+        [
+            # 32 GB on 4 CPUs fits MaxMemPerCPU=8192.
+            (True, 8192, 32),
+            # No readable limit: fail safe.
+            (True, None, 64),
+            # CR_CPU/CR_Core: Slurm never raises the CPUs, so neither do we.
+            (False, 8192, 64),
+        ],
+        ids=["fits", "limit-unreadable", "memory-not-scheduled"],
+    )
+    async def test_slurm_request_left_as_written(
+        self, skypilot_env, tracks_memory, max_mem_per_cpu_mb, memory
+    ):
+        tracks, limit = self._slurm_fit(tracks_memory, max_mem_per_cpu_mb)
+        with tracks, limit as limit_probe:
+            kwargs = await self._launch_and_capture_resources(
+                skypilot_env,
+                launcher_config={
+                    "run": "echo hi",
+                    "resources": {
+                        "infra": "slurm/mycluster/batch",
+                        "cpus": 4,
+                        "memory": memory,
+                    },
+                },
+                config={},
+            )
+        assert kwargs.get("cpus") == 4
+        if not tracks_memory:
+            limit_probe.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_slurm_memory_tracking_probe_timeout_leaves_request(
+        self, skypilot_env
+    ):
+        """A hung SelectTypeParameters probe is bounded and fails safe."""
+        _, limit = self._slurm_fit()
+        # The probe hangs until the test ends, so it can't finish before the
+        # timeout however slowly the loop runs (a fixed sleep could).
+        release = threading.Event()
+        try:
+            with (
+                patch(
+                    "gbserver.environment.skypilot._SLURM_MEMORY_PROBE_TIMEOUT_SECONDS",
+                    0.01,
+                ),
+                patch(
+                    "gbserver.environment.skypilot._slurm_tracks_memory",
+                    side_effect=lambda *_: release.wait(10) or True,
+                ),
+                limit as limit_probe,
+            ):
+                kwargs = await self._launch_and_capture_resources(
+                    skypilot_env,
+                    launcher_config={
+                        "run": "echo hi",
+                        "resources": {
+                            "infra": "slurm/mycluster/batch",
+                            "cpus": 4,
+                            "memory": 64,
+                        },
+                    },
+                    config={},
+                )
+        finally:
+            release.set()
+        limit_probe.assert_not_called()
+        assert kwargs.get("cpus") == 4
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "resources, cpus",
+        [
+            # No memory size: nothing for Slurm to raise CPUs over.
+            ({"infra": "slurm/mycluster/batch", "cpus": 4}, 4),
+            ({"infra": "slurm/mycluster/batch", "cpus": 4, "memory": 0}, 4),
+            # No partition named: SkyPilot picks one from its candidates, which
+            # gbserver cannot know, so the request is left as written.
+            ({"infra": "slurm/mycluster", "cpus": 4, "memory": 64}, 4),
+            # Not slurm: the cloud-catalog cpus minimum is passed through.
+            ({"cpus": "4+", "memory": 64}, "4+"),
+        ],
+        ids=["no-memory", "memory-0", "no-partition", "not-slurm"],
+    )
+    async def test_slurm_cpu_fit_skips_the_probes_when_it_cannot_apply(
+        self, skypilot_env, resources, cpus
+    ):
+        tracks, limit = self._slurm_fit()
+        with tracks as tracks_probe, limit as limit_probe:
+            kwargs = await self._launch_and_capture_resources(
+                skypilot_env,
+                launcher_config={"run": "echo hi", "resources": resources},
+                config={},
+            )
+        tracks_probe.assert_not_called()
+        limit_probe.assert_not_called()
+        assert kwargs.get("cpus") == cpus
+
+
+class TestSlurmCpusForMemory:
+    """The pieces of the issue #749 fit: parsing, the rule, and the probe."""
+
+    @pytest.fixture(autouse=True)
+    def _clear_cache(self):
+        from gbserver.environment import skypilot
+
+        skypilot._slurm_max_mem_per_cpu_cache.clear()
+        yield
+        skypilot._slurm_max_mem_per_cpu_cache.clear()
+
+    @pytest.mark.parametrize(
+        "output, expected",
+        [
+            ("PartitionName=batch DefMemPerCPU=8192 MaxMemPerCPU=8192 State=UP", 8192),
+            ("PartitionName=batch\n   MaxMemPerCPU=4096\n", 4096),
+            ("PartitionName=gpu MaxMemPerNode=UNLIMITED", None),
+            ("PartitionName=x MaxMemPerCPU=UNLIMITED", None),
+            ("PartitionName=x MaxMemPerCPU=0", None),
+            ("", None),
+        ],
+    )
+    def test_parse_max_mem_per_cpu(self, output, expected):
+        from gbserver.environment.skypilot import _parse_max_mem_per_cpu_mb
+
+        assert _parse_max_mem_per_cpu_mb(output) == expected
+
+    @pytest.mark.parametrize(
+        "res_config, expected",
+        [
+            # 4 CPUs and 64 GB on an 8 GB/CPU partition: Slurm grants 8.
+            ({"cpus": 4, "memory": 64}, (4, 8)),
+            # 1 CPU and 10 GB: Slurm grants 2.
+            ({"cpus": 1, "memory": "10+"}, (1, 2)),
+            ({"cpus": "4+", "memory": "64+"}, (4, 8)),
+            # Sizes with a unit, as sky.Resources accepts them.
+            ({"cpus": 4, "memory": "64GB"}, (4, 8)),
+            ({"cpus": 4, "memory": "65536MB"}, (4, 8)),
+            ({"cpus": 4, "memory": "64GB+"}, (4, 8)),
+            ({"cpus": 4, "memory": "1TB"}, (4, 128)),
+            # No cpus: SkyPilot's SLURM default applies -- 2, or 4 per GPU.
+            ({"memory": 64}, (2, 8)),
+            ({"memory": 64, "accelerators": {"H100": 1}}, (4, 8)),
+            ({"memory": 256, "accelerators": "H100:2"}, (8, 32)),
+            # 8 GPUs default to 32 CPUs, which already covers 64 GB: unchanged,
+            # never lowered.
+            ({"memory": 64, "accelerators": {"H100": 8}}, None),
+            # Already enough CPUs, or no memory size: nothing to do.
+            ({"cpus": 4, "memory": 32}, None),
+            ({"cpus": 8, "memory": 64}, None),
+            ({"cpus": 4, "memory": 0}, None),
+            ({"cpus": 4, "memory": None}, None),
+            ({"cpus": 4, "memory": "8x"}, None),
+            ({"cpus": 4}, None),
+        ],
+    )
+    def test_fit(self, res_config, expected):
+        from gbserver.environment.skypilot import _fit_slurm_cpus_to_memory
+
+        assert _fit_slurm_cpus_to_memory(res_config, 8192) == expected
+
+    def test_fit_without_a_limit_is_a_no_op(self):
+        from gbserver.environment.skypilot import _fit_slurm_cpus_to_memory
+
+        assert _fit_slurm_cpus_to_memory({"cpus": 4, "memory": 64}, None) is None
+
+    def test_probe_reads_the_partition_and_caches_it(self):
+        from gbserver.environment.skypilot import _slurm_max_mem_per_cpu_mb
+
+        with patch(
+            "sky.provision.slurm.utils.run_on_login_node",
+            return_value=(0, "PartitionName=batch MaxMemPerCPU=8192 State=UP", ""),
+        ) as run:
+            assert _slurm_max_mem_per_cpu_mb("mycluster", "batch") == 8192
+            assert _slurm_max_mem_per_cpu_mb("mycluster", "batch") == 8192
+        run.assert_called_once()
+        assert run.call_args.args[0] == "mycluster"
+        assert run.call_args.args[1] == "scontrol show partition batch -o"
+
+    @pytest.mark.parametrize(
+        "run_kwargs",
+        [
+            {"side_effect": RuntimeError("ssh down")},
+            {"return_value": (1, "", "invalid partition specified")},
+        ],
+        ids=["transport-error", "nonzero-rc"],
+    )
+    def test_probe_failure_returns_none_and_is_cached_briefly(self, run_kwargs):
+        """A failed probe is not retried on every launch: a wedged login node
+        costs one timeout per partition per five minutes."""
+        from gbserver.environment import skypilot
+
+        with patch("sky.provision.slurm.utils.run_on_login_node", **run_kwargs) as run:
+            assert skypilot._slurm_max_mem_per_cpu_mb("mycluster", "batch") is None
+            assert skypilot._slurm_max_mem_per_cpu_mb("mycluster", "batch") is None
+        run.assert_called_once()
+        expires, value = skypilot._slurm_max_mem_per_cpu_cache[("mycluster", "batch")]
+        assert value is None
+        assert expires - time.time() <= skypilot._SLURM_MAX_MEM_PER_CPU_FAILURE_TTL_S
 
 
 class TestWarnUnrequestedGpus:
@@ -3097,6 +3365,61 @@ class TestNumNodesResolution:
         with pytest.raises(ValueError, match="num_nodes"):
             self._resolve(compute_config={"num_nodes": value})
 
+    @pytest.mark.parametrize("value", [True, False])
+    def test_booleans_are_not_node_counts(self, value):
+        """bool subclasses int, so int(True) == 1 would let a YAML `true` (or a
+        bad substitution) through as one node, and `false` as 0 nodes."""
+        with pytest.raises(ValueError) as exc:
+            self._resolve(compute_config={"num_nodes": value})
+        assert str(exc.value) == (
+            f"compute_config.num_nodes={value!r} is not an integer; set "
+            "compute_config.num_nodes to a whole number of nodes >= 1."
+        )
+
+    @pytest.mark.parametrize(
+        "layers,key",
+        [
+            ({"compute_config": {"num_nodes": "abc"}}, "compute_config.num_nodes"),
+            (
+                {"launcher_config": {"num_nodes": "abc"}},
+                "launchers.<name>.config.num_nodes",
+            ),
+            (
+                {"config": {"launcher_config": {"num_nodes": "abc"}}},
+                "launcher_config.num_nodes",
+            ),
+        ],
+    )
+    def test_a_bad_value_names_its_own_layer(self, layers, key):
+        """The fix goes where the bad value is, not always compute_config."""
+        with pytest.raises(ValueError) as exc:
+            self._resolve(**layers)
+        assert str(exc.value) == (
+            f"{key}='abc' is not an integer; set {key} to a whole number of "
+            "nodes >= 1."
+        )
+
+    def test_a_count_below_one_names_its_layer(self):
+        with pytest.raises(ValueError) as exc:
+            self._resolve(config={"launcher_config": {"num_nodes": 0}})
+        assert (
+            str(exc.value) == "launcher_config.num_nodes=0 is invalid; it must be >= 1."
+        )
+
+    @pytest.mark.parametrize(
+        "layers,name",
+        [
+            ({"compute_config": "x"}, "compute_config"),
+            ({"launcher_config": "x"}, "launchers.<name>.config"),
+            ({"config": {"launcher_config": "x"}}, "launcher_config"),
+        ],
+    )
+    def test_a_layer_that_is_not_a_mapping_fails_clearly(self, layers, name):
+        """Not an AttributeError from .get() on a str."""
+        with pytest.raises(ValueError) as exc:
+            self._resolve(**layers)
+        assert str(exc.value) == f"{name} must be a mapping, got str."
+
     @pytest.mark.parametrize(
         "launcher_config,config",
         [
@@ -3202,6 +3525,150 @@ class TestMultinodeSupportPreflight:
         ):
             with pytest.raises(RuntimeError, match="predates LSF multi-node"):
                 _num_nodes_from_configs({"num_nodes": 2}, {}, {}, cloud="lsf")
+
+
+class TestValidateLaunchNumNodes:
+    """The step-creation entry point: a step's filled configs in, the count out."""
+
+    @staticmethod
+    def _env(single_node):
+        from gbserver.types.stepconfig import StepEnvironmentTypeConfig
+
+        return StepEnvironmentTypeConfig.model_validate(
+            {"launchers": {}, "single_node": single_node}
+        )
+
+    def test_reads_compute_config_from_the_step_config(self):
+        from gbserver.environment.skypilot import validate_launch_num_nodes
+
+        assert (
+            validate_launch_num_nodes(
+                self._env(False), {}, {"compute_config": {"num_nodes": 3}}
+            )
+            == 3
+        )
+
+    def test_enforces_the_step_flag(self):
+        from gbserver.environment.skypilot import validate_launch_num_nodes
+
+        with pytest.raises(ValueError, match="this step is single-node"):
+            validate_launch_num_nodes(
+                self._env(True), {}, {"compute_config": {"num_nodes": 3}}
+            )
+
+    @pytest.mark.parametrize(
+        "launcher_config,config",
+        [(None, None), ({}, {"compute_config": None}), ({}, {"launcher_config": None})],
+    )
+    def test_tolerates_missing_layers(self, launcher_config, config):
+        from gbserver.environment.skypilot import validate_launch_num_nodes
+
+        assert validate_launch_num_nodes(self._env(True), launcher_config, config) == 1
+
+    def test_no_step_env_config_means_no_flag(self):
+        from gbserver.environment.skypilot import validate_launch_num_nodes
+
+        assert (
+            validate_launch_num_nodes(None, {}, {"compute_config": {"num_nodes": 2}})
+            == 2
+        )
+
+    @staticmethod
+    def _check(launcher_config=None, config=None, single_node=True, **kwargs):
+        from gbserver.environment.skypilot import validate_launch_num_nodes
+
+        return validate_launch_num_nodes(
+            TestValidateLaunchNumNodes._env(single_node),
+            launcher_config or {},
+            config or {},
+            **kwargs,
+        )
+
+    @pytest.mark.parametrize("value", [None, 1, 1.0, "1", "01", " 1", "+1"])
+    def test_single_node_accepts_one(self, value):
+        """Exactly what int() reads as 1, as the launch parses it."""
+        assert self._check(config={"compute_config": {"num_nodes": value}}) == 1
+
+    @pytest.mark.parametrize(
+        "launcher_config,config,source",
+        [
+            ({}, {"compute_config": {"num_nodes": 2}}, "compute_config.num_nodes"),
+            ({}, {"compute_config": {"num_nodes": 2.0}}, "compute_config.num_nodes"),
+            ({"num_nodes": 2}, {}, "launchers.<name>.config.num_nodes"),
+            ({}, {"launcher_config": {"num_nodes": "2"}}, "launcher_config.num_nodes"),
+        ],
+    )
+    def test_single_node_refuses_more_than_one_and_names_the_layer(
+        self, launcher_config, config, source
+    ):
+        with pytest.raises(ValueError) as exc:
+            self._check(launcher_config, config)
+        assert str(exc.value) == (
+            f"num_nodes resolved to 2 (from {source}), but this step is single-node "
+            "(environment_configs.Skypilot.single_node); set num_nodes to 1 or "
+            "remove it."
+        )
+
+    def test_the_error_names_the_step_environment(self):
+        """A managed-jobs step declares the flag under its own block."""
+        with pytest.raises(ValueError) as exc:
+            self._check(
+                config={"compute_config": {"num_nodes": 2}}, env_type="Skypilot_managed"
+            )
+        assert "(environment_configs.Skypilot_managed.single_node)" in str(exc.value)
+
+    def test_single_node_checks_the_resolved_count(self):
+        """Only the count the launch would use matters: the last layer wins."""
+        assert (
+            self._check(
+                config={
+                    "compute_config": {"num_nodes": 2},
+                    "launcher_config": {"num_nodes": 1},
+                }
+            )
+            == 1
+        )
+
+    def test_single_node_keeps_the_parse_error(self):
+        with pytest.raises(ValueError, match="is not an integer"):
+            self._check(config={"compute_config": {"num_nodes": "many"}})
+
+    @pytest.mark.parametrize("config", ["abc", ["compute_config"]])
+    def test_a_step_config_that_is_not_a_mapping_fails_clearly(self, config):
+        """TargetStepRun only warns when the filled step config is not a dict;
+        this runs for every SkyPilot step, so it must not crash on .get()."""
+        from gbserver.environment.skypilot import validate_launch_num_nodes
+
+        with pytest.raises(ValueError) as exc:
+            validate_launch_num_nodes(self._env(False), {}, config)
+        assert str(exc.value) == (
+            f"The step config must be a mapping, got {type(config).__name__}."
+        )
+
+    def test_does_not_repeat_the_misplaced_resources_warning(self, caplog):
+        """The launch resolves num_nodes again and warns there; warning at
+        creation too would read as a second problem."""
+        with caplog.at_level(logging.WARNING):
+            assert (
+                self._check(
+                    launcher_config={"resources": {"num_nodes": 4}}, single_node=False
+                )
+                == 1
+            )
+        assert "resources.num_nodes" not in caplog.text
+
+    def test_leaves_the_lsf_preflight_to_the_launch(self):
+        """It has no target cloud; the launch runs the LSF check."""
+        with patch(
+            "gbserver.environment.skypilot.importlib.util.find_spec",
+            return_value=None,
+        ):
+            assert (
+                self._check(
+                    config={"compute_config": {"num_nodes": 2}}, single_node=False
+                )
+                == 2
+            )
 
 
 class TestNumNodesReachesSkyTask:

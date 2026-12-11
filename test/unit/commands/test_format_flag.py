@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Tests for the --format flag in various commands."""
 
@@ -29,7 +17,7 @@ from gbcli.commands.command_tag import cli as tag_cli
 from gbcli.commands.command_template import cli as template_cli
 from gbcli.commands.command_version import cli as version_cli
 from gbcli.utils.gbconstants import ARTIFACT_LIST_HEADERS
-from gbcommon.types.gbenvconfig import is_standalone
+from gbserver.types.deployment import is_standalone_server
 
 
 class TestFormatFlag:
@@ -47,7 +35,7 @@ class TestFormatFlag:
         """Assert the expected outcome for a cloud-only command.
 
         These commands (template/step) are intentionally rejected by
-        ``exit_if_standalone()`` when ``GB_ENVIRONMENT=STANDALONE`` and should
+        ``exit_if_standalone()`` on a standalone server and should
         succeed otherwise, so the expected behavior depends on the environment
         the suite runs under. (``secret`` is no longer rejected in standalone —
         it asserts success directly.)
@@ -55,7 +43,7 @@ class TestFormatFlag:
         Args:
             result: The Click ``Result`` from ``CliRunner.invoke``.
         """
-        if is_standalone():
+        if is_standalone_server():
             assert result.exit_code != 0, (
                 f"Expected non-zero exit in STANDALONE mode, got "
                 f"{result.exit_code}. Output: {result.output}"

@@ -22,6 +22,7 @@ CLI (it has no aLoRA) and not peft's example scripts (not a stable API).
 
 ```
 step-template.yaml          the step: config defaults, render-time validation, launcher blocks
+macros/validate.j2          the validate macro; setup: and run: both gb-include it
 Makefile                    STEP_NAME, REGISTRY, IMAGE_VERSION, `make lock`; includes steps/common.mk
 Dockerfile                  the image: CUDA base, uv, the hashed lock, src/
 requirements.in             direct pins (torch, peft, trl, transformers, accelerate, ...)
@@ -45,14 +46,14 @@ test/                       unit tests at the root; one dir per cluster build te
   test_hf_peft_sft_train_cpu.py
   test_skypilot_train_hf_peft_sft_render.py
   aws/test_skypilot_aws_train_hf_peft_sft.py                         real EC2 (A10G:1)
-  slurm-bluevela/test_skypilot_slurm_bluevela_train_hf_peft_sft.py   real BlueVela (H200:2)
+  slurm-templated/test_skypilot_slurm_templated_train_hf_peft_sft.py   real BlueVela (H200:2)
 test-data/
   build.yaml                exemplar build a user copies (pasted into USAGE.md)
   parameters.yaml           parameters for the exemplar
   aws/build.yaml            aws build test fixture (qlora, alora)
   aws/buildtest.yaml        aws build test expectations
-  slurm-bluevela/build.yaml       BlueVela build test fixture (lora/fsdp, qlora/deepspeed)
-  slurm-bluevela/buildtest.yaml   BlueVela build test expectations
+  slurm-templated/build.yaml       BlueVela build test fixture (lora/fsdp, qlora/deepspeed)
+  slurm-templated/buildtest.yaml   BlueVela build test expectations
 USAGE.md                    user doc; published as the released step's README.md
 README.md                   this file; not published
 ```
@@ -73,9 +74,15 @@ script checks. The launcher prepends the inline `hf download` (aws) to `setup:`,
 a script there runs only after the node is up and the model is downloaded. A
 `raise_error` fails the strict launcher fill at step creation instead, before
 provisioning. The guard script keeps only what is knowable on the node: the staged
-paths. Both `setup:` and `run:` call the guard and repeat the `validate` macro,
-because a warm-cluster re-run renders `run:` without `setup:`. A render test pins
-the two macro copies identical.
+paths. Both `setup:` and `run:` call the guard and validate, because a warm-cluster
+re-run renders `run:` without `setup:`. The macros are written once and pulled into
+both blocks by `gb-include` lines, which `make space` and `make publish-step` expand
+(see [steps/README.md](../../../README.md#sharing-jinja-between-templates-gb-include)):
+`validate` is in `macros/validate.j2`; the `args` checks (`validate_args`) and the
+`args` argv (`render_args`) are in `steps/train/shared/trainer_args.j2`, shared with
+openinstruct-sft; `q()` is in `steps/train/shared/q.j2`, shared with openinstruct-sft
+and fms-hf-tuning (a `null` value renders as empty). The aLoRA `packing` check runs per `args` key inside
+`validate_args` through a `{% call %}` block.
 
 The run script backstops two render-time checks it can only see on the node: no
 GPUs at all, and sharding on one GPU when the build asked for an `instance_type`
@@ -366,7 +373,7 @@ emits.
 |---|---|
 | `test_docs.py` | `USAGE.md` documents every config field and every step-owned flag, contains the exemplar build verbatim, and links only to anchors, `src/` or `https://`; this README links USAGE.md and records the torch/driver decision |
 | `test_dockerfile.py` | every `FROM` digest-pinned; the direct pins in `requirements.in` and the lock agree with the spec; every lock entry `==`-pinned with hashes, installed with `--require-hashes`; no flash-attn, vllm or unsloth; no `USER` and no `useradd` (runs as root); the `/opt/hf-peft-sft` layout and `PATH`; no recursive chmod of the venv after `COPY src/`; Makefile identity; every script and accelerate config the template and run script call exists in `src/` |
-| `test_skypilot_train_hf_peft_sft_render.py` | the template rendered with gbserver's strict renderer: identity and I/O schema, the shared monitor and `Step:` event, no GPU request, identical macro copies, the `owned` list covering every `StepArgs` field and the run script's flags, the `docker:` prefix (including `.sqsh`), valid bash, every `raise_error` (data source, split, enums, aLoRA invocation and packing, qlora + fp16, `output`, `num_nodes`, no GPU request, sharding on one GPU, `lora.*`, step-owned, map and empty-list `args`), and the guard and run argv (defaults, bound dataset, `lora` lists, aLoRA, `args` rendering, ClearML mode, output path and names) |
+| `test_skypilot_train_hf_peft_sft_render.py` | the template rendered with gbserver's strict renderer: identity and I/O schema, the shared monitor and `Step:` event, no GPU request, both blocks pull in the shared macros, the `single_node` declaration (gbserver refuses 2 nodes; the template leaves `num_nodes` to it), the `owned` list covering every `StepArgs` field and the run script's flags, the `docker:` prefix (including `.sqsh`), valid bash, every `raise_error` (data source, split, enums, aLoRA invocation and packing, qlora + fp16, `output`, no GPU request, sharding on one GPU, `lora.*`, step-owned, map and empty-list `args`), and the guard and run argv (defaults, bound dataset, `lora` lists, aLoRA, `args` rendering, ClearML mode, output path and names) |
 | `test_hf_peft_sft_guard_sh.py` | staged-path checks: empty or unrendered `base_model` or dataset, missing dir, no `config.json`, missing dataset, unknown option; valid paths (dataset dir or file) pass silently |
 | `test_hf_peft_sft_setup_sh.py` | the image check: passes on a good image and imports the whole stack, fails without the train script or when the stack does not import, only warns without `nvidia-smi` |
 | `test_hf_peft_sft_run_sh.py` | the `accelerate launch` argv: a step-owned config file for every launch (DDP `single_gpu.yaml` on 1 GPU, `ddp.yaml` on more, no `--multi_gpu`), `--main_process_port 0` only on multi-process launches, the config file per method × distributed, sharding on one GPU refused, step-owned flags before build args, `--bf16`/`--fp16`, GPU count (SkyPilot, `nvidia-smi` fallback run once, none), the dataset cache in the workdir, bad enums and missing values as prefixed errors; ClearML off/on/auto, default names and `CLEARML_LOG_MODEL` default and override; the staging swap and re-run, a stale `.partial`, refusing a non-adapter, degenerate (`/`, `.`, `..`) or `base_model`-overlapping `output_path` (same, inside, containing, via a symlink, or at the staging dir), no marker without both adapter files, a training failure propagating, and the markers last and absolute |
@@ -381,7 +388,7 @@ credentials or the BlueVela key present they provision real clusters:
 ```bash
 cd steps/train/hf-peft-sft/skypilot
 env -u AWS_PROFILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
-  GB_ENVIRONMENT=STANDALONE PYTHONPATH=src pytest test -m "not extended"
+  PYTHONPATH=src pytest test -m "not extended"
 ```
 
 ### The CPU smoke test
@@ -416,9 +423,9 @@ GPUs. Both need the image published first, and both need `PYTEST_ADDOPTS=-s`: ea
 runs two targets (two launches in one pytest process), which otherwise fails on
 click's captured file descriptors.
 
-| | aws | slurm-bluevela |
+| | aws | slurm-templated |
 |---|---|---|
-| environment | `skypilot/aws` | `skypilot/slurm/bluevela` |
+| environment | `skypilot/aws` | `home/environments/skypilot-slurm` |
 | image | quay.io ref, pulled at launch | registry ref, cached as a shared `.sqsh` (`slurm_image_cache`) |
 | base model | `hf:///HuggingFaceTB/SmolLM2-135M-Instruct` | `hf:///HuggingFaceTB/SmolLM2-135M` with `args.chat_template_path: HuggingFaceTB/SmolLM2-135M-Instruct`. The Instruct repo also ships 1.7 GB of onnx exports, and BlueVela's hfpull (1 GiB cpu-partition cgroup, whole-repo parallel download) is OOM-killed on it; the base repo is 272 MB with the same vocab |
 | target 1 | `qlora`, `ddp`, `A10G:1` | `lora`, `fsdp`, `H200:2`, `memory: "128"` |
@@ -431,7 +438,7 @@ click's captured file descriptors.
 Both check each target's `adapter` artifact and the `method` and `peft_version`
 metadata.
 
-| Result | aws | slurm-bluevela |
+| Result | aws | slurm-templated |
 |---|---|---|
 | status | **passed** 2026-11-03, 7m56s for both targets (`peft-v0.21.2-6`; first passed 2026-10-30 on `-1`) | **passed** 2026-11-03, 20m01s for both targets, build e09542a3 (`peft-v0.21.2-6`, `.sqsh` cache hit) |
 | loss, steps 1→3 | qlora 1.94 → 1.71 → 2.79, alora 2.13 → 1.87 → 2.97 (same as `-4` and `-5`) | lora/fsdp 2.15 → 4.26 → 2.27, qlora/deepspeed 2.39 → 4.54 → 2.52 (same as `-4` and `-5`) |
@@ -468,17 +475,17 @@ generated space's secrets, per `docs/environments/skypilot-aws.md`.
 ```bash
 export AWS_PROFILE=gb-skypilot
 make -C steps/train/hf-peft-sft/skypilot space
-cd steps/train/hf-peft-sft/skypilot && PYTEST_ADDOPTS=-s GB_ENVIRONMENT=STANDALONE PYTHONPATH=src \
+cd steps/train/hf-peft-sft/skypilot && PYTEST_ADDOPTS=-s PYTHONPATH=src \
   python -m pytest test/aws -k test_runner    # with the repo .venv active
 ```
 
 `make test` would also rebuild the image (needs >60 GB free); the direct pytest call
 reuses the published image.
 
-#### slurm-bluevela
+#### slurm-templated
 
 Marked `ibm`. Skips unless `~/.ssh/ibm-bluevela.key` exists on the host, and skips
-in SPS CI. The `bluevela` environment does not read that path: it authenticates
+in CI. The `bluevela` environment does not read that path: it authenticates
 with the `BV_SSH_PRIVATE_KEY` space secret (`IdentityKey`, #519), so the space the
 test runs in must hold it
 (`gb secret create BV_SSH_PRIVATE_KEY --from-file ~/.ssh/ibm-bluevela.key`). A cold
@@ -487,8 +494,8 @@ image cache adds an import job before the GPU jobs (see
 
 ```bash
 make -C steps/train/hf-peft-sft/skypilot space
-cd steps/train/hf-peft-sft/skypilot && PYTEST_ADDOPTS=-s GB_ENVIRONMENT=STANDALONE PYTHONPATH=src \
-  python -m pytest test/slurm-bluevela -k test_runner    # with the repo .venv active
+cd steps/train/hf-peft-sft/skypilot && PYTEST_ADDOPTS=-s PYTHONPATH=src \
+  python -m pytest test/slurm-templated -k test_runner    # with the repo .venv active
 ```
 
 ## Follow-ups

@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Start the build-runner to manage a build."""
 
@@ -446,7 +434,7 @@ def cli(
     finished_build_id = build_runner.stored_build.uuid
     finished_stored_build: StoredBuild = build_storage.get_by_uuid(finished_build_id)  # type: ignore[assignment]
     if finished_stored_build is None:
-        # This should NEVER be the case, but we are occasionally seeing this with LH.
+        # This should NEVER be the case, but storage-level loss has been seen.
         logger.error(
             "Build with id %s could not be found after completion?!", finished_build_id
         )

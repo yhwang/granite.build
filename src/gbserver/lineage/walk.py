@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Level-order traversal of the lineage graph.
 
@@ -31,7 +19,7 @@ import logging
 from enum import Enum
 from typing import Iterable, Optional
 
-from gbserver.storage.lineage_row_storage import ILineageRowStorage
+from gbserver.storage.lineage_index_storage import ILineageIndexStorage
 from gbserver.storage.stored_lineage_row import TERMINAL, StoredLineageRow
 
 logger = logging.getLogger(__name__)
@@ -145,7 +133,7 @@ def _row_key(row: StoredLineageRow) -> tuple:
 
 
 def walk_lineage(
-    storage: ILineageRowStorage,
+    storage: ILineageIndexStorage,
     seeds: Iterable[str],
     direction: Direction = Direction.BOTH,
     max_depth: int = DEFAULT_MAX_DEPTH,
@@ -155,7 +143,7 @@ def walk_lineage(
     """Walk the lineage graph outward from ``seeds``.
 
     Args:
-        storage: the lineage row storage to query.
+        storage: the lineage index storage to query.
         seeds: canonical identifiers to start from. Terminal markers and empty
             strings are dropped -- they identify no artifact.
         direction: which way to walk. ``BOTH`` runs each direction and merges,
@@ -211,7 +199,7 @@ def walk_lineage(
 
 
 def _walk_one_direction(
-    storage: ILineageRowStorage,
+    storage: ILineageIndexStorage,
     seeds: list,
     direction: Direction,
     max_depth: int,
@@ -381,7 +369,7 @@ def _cut_off(rows: list, frontier: list, direction: Direction) -> set:
 
 
 def _hop(
-    storage: ILineageRowStorage,
+    storage: ILineageIndexStorage,
     frontier: list,
     direction: Direction,
     self_loops: bool = True,
@@ -398,7 +386,7 @@ def _hop(
 
 
 def _self_loop_samples(
-    storage: ILineageRowStorage,
+    storage: ILineageIndexStorage,
     frontier: list,
     graph: LineageGraph,
     checked: set,

@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """The ``db`` lineage store: records executions into ``gb_lineage_job``.
 
@@ -20,7 +8,7 @@ One source, this store's own table. That is the ``ILineageStore`` contract --
 each store consults exactly one source, this one its job table, the W&B store the
 W&B API, the no-op store nothing -- and it is why nothing here touches
 ``gb_lineage_index``. The index is a *derived* artifact keyed by URI, owned and
-written by the lineage indexer (:mod:`gbserver.lineage.row_indexing`), which
+written by the lineage indexer (:mod:`gbserver.lineage.index_writer`), which
 reads these records back and decomposes them into edges.
 
 Each recorded execution is one job record, with the emitted entry kept verbatim
@@ -128,7 +116,7 @@ class DBLineageStore(ILineageStore):
         from. It used to return ``None`` and log a warning, which was tenable
         only while the index rows were also written here -- lineage still landed,
         minus the record's status, owner and step params. With the rows now the
-        indexer's (:mod:`gbserver.lineage.row_indexing`), a silent ``None`` would
+        indexer's (:mod:`gbserver.lineage.index_writer`), a silent ``None`` would
         make every write a no-op and every count zero, which reads as "no lineage
         yet" rather than as a broken store.
         """
@@ -374,8 +362,8 @@ class DBLineageStore(ILineageStore):
     ) -> None:
         """Store one job record, merging into one another writer already stored.
 
-        The same execution can arrive from more than one source -- a target run the
-        Lakehouse importer wrote first, say -- so a collision on ``job_id`` fills
+        The same execution can arrive from more than one source -- a target run an
+        external importer wrote first, say -- so a collision on ``job_id`` fills
         what the stored copy lacks rather than being dropped. See
         :mod:`gbserver.lineage.merge`.
 
@@ -584,7 +572,7 @@ class DBLineageStore(ILineageStore):
     def recorded_by_self(self, job_ids: Iterable[str]) -> Set[str]:
         """Narrow ``job_ids`` to those already holding a job record.
 
-        A target run another source imported first -- Lakehouse keeps granite.build
+        A target run another source imported first -- an importer keeping granite.build
         runs under ``job_id = targetrun.uuid`` -- may already be recorded without
         this system's view of it: no namespace, which the read path needs to
         authorize it. The write merges into the imported copy rather than

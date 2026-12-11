@@ -1,22 +1,10 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Tests for the sink that writes lineage into the local index.
 
-Run against a real SQLite row storage, not a fake: the properties worth pinning
+Run against a real SQLite index storage, not a fake: the properties worth pinning
 here -- that a re-ingest does not duplicate, that an already-recorded target is
 skipped -- are enforced by the composite unique index and by presence queries, and
 a fake would just re-implement (and possibly contradict) both.
@@ -39,8 +27,8 @@ from gbserver.lineage.attributes import (
 )
 from gbserver.lineage.db_jobstats import DBLineageStore
 from gbserver.lineage.decompose import LineageRowDraft
-from gbserver.lineage.row_indexing import LineageRowIndexer
-from gbserver.lineage.row_indexing import row_from_draft as _row_from_draft
+from gbserver.lineage.index_writer import LineageIndexWriter
+from gbserver.lineage.index_writer import row_from_draft as _row_from_draft
 from gbserver.storage.stored_lineage_row import TERMINAL, StoredLineageRow
 
 pytestmark = pytest.mark.skipif(
@@ -55,7 +43,7 @@ class _LineageTablesTest(AbstractLineageTablesTest):
     @pytest.fixture(name="rows")
     def rows_fixture(self):
         """The lineage index, ``gb_lineage_index``."""
-        return self.storage.lineage_row_storage
+        return self.storage.lineage_index_storage
 
     @pytest.fixture(name="jobs")
     def jobs_fixture(self):
@@ -71,8 +59,8 @@ def sink_fixture(jobs):
 
 @pytest.fixture(name="indexer")
 def indexer_fixture(rows):
-    """The index writer, which owns gb_lineage_index. See row_indexing."""
-    return LineageRowIndexer(storage=rows)
+    """The index writer, which owns gb_lineage_index. See index_writer."""
+    return LineageIndexWriter(storage=rows)
 
 
 @pytest.fixture(name="write_job")
@@ -112,8 +100,8 @@ def artifact(name: str, uri: str = "", space: str = "sp") -> dict:
     return {"name": name, "uri": uri, "space_name": space}
 
 
-LH_TABLE = "lh://prod/ns/tables/raw_tbl"
-LH_MODEL = "lh://prod/ns/models/mdl_tbl/trained/v1"
+LH_TABLE = "s3://prod/ns/tables/raw_tbl"
+LH_MODEL = "s3://prod/ns/models/mdl_tbl/trained/v1"
 
 
 class TestDecomposition(_LineageTablesTest):
@@ -351,13 +339,13 @@ class TestRowContents(_LineageTablesTest):
     def test_endpoint_detail_comes_from_the_artifact_dict(self):
         """Kind and name are recorded, not derived from the URI.
 
-        Inferring ``model`` from an ``lh://.../models/...`` path would be a second
+        Inferring ``model`` from an ``s3://.../models/...`` path would be a second
         opinion about what an artifact is, free to diverge from the producer's.
         """
         row = _row_from_draft(
             LineageRowDraft(
                 job_id="J1",
-                input="lh://prod/ns/models/tbl/label",
+                input="s3://prod/ns/models/tbl/label",
                 input_artifact={"name": "label", "artifact_type": "model"},
             ),
             build_id="BLD",
@@ -369,7 +357,7 @@ class TestRowContents(_LineageTablesTest):
     def test_the_uri_is_not_repeated_inside_the_blob(self):
         """It is the row's identity; a second copy could only diverge from it."""
         row = _row_from_draft(
-            LineageRowDraft(job_id="J1", input="lh://prod/ns/tables/t"),
+            LineageRowDraft(job_id="J1", input="s3://prod/ns/tables/t"),
             build_id="BLD",
             target_run_uuid="TR",
         )
@@ -377,7 +365,7 @@ class TestRowContents(_LineageTablesTest):
 
     def test_none_endpoints_become_the_terminal_marker(self):
         row = _row_from_draft(
-            LineageRowDraft(job_id="J1", output="lh://prod/ns/tables/t"),
+            LineageRowDraft(job_id="J1", output="s3://prod/ns/tables/t"),
             build_id="BLD",
             target_run_uuid="TR",
         )
@@ -389,7 +377,7 @@ class TestRowContents(_LineageTablesTest):
     def test_rows_carry_the_slim_shape(self):
         """Producing system lives on the job record, not copied onto every row."""
         row = _row_from_draft(
-            LineageRowDraft(job_id="J1", input="lh://prod/ns/tables/t"),
+            LineageRowDraft(job_id="J1", input="s3://prod/ns/tables/t"),
             build_id="BLD",
             target_run_uuid="TR",
         )
@@ -399,7 +387,7 @@ class TestRowContents(_LineageTablesTest):
     def test_process_ids_are_carried_in_the_retrieve_group(self):
         """Carried but not indexed: they are empty for every imported source."""
         row = _row_from_draft(
-            LineageRowDraft(job_id="J1", input="lh://prod/ns/tables/t"),
+            LineageRowDraft(job_id="J1", input="s3://prod/ns/tables/t"),
             build_id="BLD",
             target_run_uuid="TR",
         )
@@ -413,7 +401,7 @@ class TestRowContents(_LineageTablesTest):
     def test_an_importer_carries_no_process_ids(self):
         """A source with no build concept is retrieved by its job id instead."""
         row = _row_from_draft(
-            LineageRowDraft(job_id="J1", input="lh://prod/ns/tables/t"),
+            LineageRowDraft(job_id="J1", input="s3://prod/ns/tables/t"),
             build_id="",
             target_run_uuid="",
         )
@@ -425,7 +413,7 @@ class TestRowContents(_LineageTablesTest):
         row = _row_from_draft(
             LineageRowDraft(
                 job_id="J1",
-                input="lh://prod/ns/tables/t",
+                input="s3://prod/ns/tables/t",
                 metadata={
                     "job_name": "train",
                     "job_namespace": "space-a/proj",
@@ -453,7 +441,7 @@ class TestRowContents(_LineageTablesTest):
         row = _row_from_draft(
             LineageRowDraft(
                 job_id="J1",
-                input="lh://prod/ns/tables/t",
+                input="s3://prod/ns/tables/t",
                 metadata={"job_status": "RUNNING", "job_started_at": "t0"},
             ),
             build_id="",
@@ -485,12 +473,12 @@ class TestRowContents(_LineageTablesTest):
 
         The canonical URI is the column; every other recorded spelling -- the raw
         ``uri``, the facet mirrors, and an explicit ``uri_aliases`` list such as
-        the physical path behind an ``lh://`` artifact -- lands in ``alt_uris``.
+        a physical storage path -- lands in ``alt_uris``.
         """
-        lh_raw = "lh://prod/ns/models/mdl_tbl/trained/granite-dot-build"
-        target = artifact("b", lh_raw)
+        raw = "hf:///org/out/repo/v9"
+        target = artifact("b", raw)
         target["facets"] = {
-            "gb-artifact-uri": lh_raw,
+            "gb-artifact-uri": raw,
             "uri_aliases": ["s3://bkt/models/trained/"],
         }
         write_job(
@@ -500,12 +488,12 @@ class TestRowContents(_LineageTablesTest):
         )
         stored = rows.get_rows_by_job("J1")[0]
         assert stored.input == "https://huggingface.co/org/repo"
-        assert stored.output == "lh://prod/ns/models/mdl_tbl/trained"
+        assert stored.output == "https://huggingface.co/org/out/tree/repo/v9"
         assert (stored.attributes.get(INPUT) or {}).get("alt_uris", []) == [
             "hf:///org/repo"
         ]
         assert (stored.attributes.get(OUTPUT) or {}).get("alt_uris", []) == [
-            lh_raw,
+            raw,
             "s3://bkt/models/trained/",
         ]
 
@@ -544,7 +532,7 @@ class TestArtifactRegistrationRows:
         # build_id holds the artifact uuid so count_release_ids finds them, while
         # target_run_uuid is absent: there is no target run.
         row = _row_from_draft(
-            LineageRowDraft(job_id="ART-UUID", input="lh://prod/ns/tables/t"),
+            LineageRowDraft(job_id="ART-UUID", input="s3://prod/ns/tables/t"),
             build_id="ART-UUID",
             target_run_uuid="",
         )
@@ -663,12 +651,12 @@ class TestJobTags(_LineageTablesTest):
 
     @pytest.fixture(name="tagged_sink")
     def tagged_sink_fixture(self, rows, jobs):
-        # Tags live on the rows' ``attributes.job.tags``; the row storage answers
+        # Tags live on the rows' ``attributes.job.tags``; the index storage answers
         # them. The store records the job, the indexer derives the tagged rows, so
         # both halves are kept here and _write runs them in order.
         self.tags = rows
         self.jobs = jobs
-        self.indexer = LineageRowIndexer(storage=rows)
+        self.indexer = LineageIndexWriter(storage=rows)
         return DBLineageStore(job_storage=self.jobs)
 
     def _write(self, sink, job_id, target_run, extra_tags=None, facet_tags=None):

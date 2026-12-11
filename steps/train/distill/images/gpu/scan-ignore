@@ -1,0 +1,42 @@
+# Vulnerabilities `make scan-image-gpu` / `publish-image-gpu` accept on purpose.
+#
+# One advisory id per line (CVE, GHSA or PYSEC; list every alias, because osv-scanner
+# and trivy name the same advisory differently); `#` starts a comment. The same file
+# goes to images/osv-gate.py and to trivy as --ignorefile, so keep it in that format.
+# Do not add osv-gate.py's `pkg:` scope field here: trivy reads this file in its plain
+# format, which ignores `pkg:`, so a scope would narrow only the osv-scanner gate and
+# leave trivy accepting the id in every package (steps/eval scopes through a generated
+# YAML file instead).
+# Every entry names the issue that removes it. Delete the entry when that issue lands.
+# An acceptance is temporary by construction: give it an expiry ("until YYYY-MM-DD")
+# and re-review it when the date passes -- an entry with no removal issue and no
+# expiry is a finding nobody is tracking.
+
+# ---- accepted exposure, no advisory id (#676; follow-up #775) ----
+# The on-policy rollout server is vLLM's own OpenAI-compatible server: trl 1.x's
+# `trl vllm-serve` (run_vllm_serve.py) execs `vllm serve` with VLLM_SERVER_DEV_MODE=1 and
+# no --api-key. Two steps start one, and for the job's lifetime its routes are reachable,
+# unauthenticated, from the cluster network, including by other users' jobs:
+# - student-rollout-generator binds the node's advertised address (`--host "$ADDR"`,
+#   student-rollout-generator/skypilot/step-template.yaml): the trainer that calls it runs
+#   in a different allocation, so that address has to be reachable from the cluster.
+# - logit-distill's in-allocation server (vllm_num_servers > 0, no `vllm` input; the
+#   run_vllm_serve call in logit-distill/skypilot/step-template.yaml) passes no --host, so
+#   it binds trl's default, 0.0.0.0: every interface of the serving node.
+# A caller can generate with the student (/v1/completions, /v1/chat/completions,
+# /tokenize), push weights into it (/init_weight_transfer_engine, /update_weights: the
+# served model is then the caller's), call into the workers (/collective_rpc), pause, sleep
+# or reset it, and with --enable-scale-out (trl passes it on vLLM >= 0.30) use
+# /inference/v1/generate.
+# --api-key would not close this: vLLM guards only /v1, /v2, /inference and /cohere paths,
+# and trl's client sends no key. Accepted for now: the server holds only the student this
+# build trained, and the exposure ends with the job. No vLLM 0.33.0 advisory remains
+# below; re-judge any future one against this server. #775 is the
+# follow-up: bind each server to the node's address, or to loopback where the trainer
+# shares its node. Until 2027-05-31.
+
+# ---- accepted HIGH advisories ----
+# None. The vllm 0.33.0 lock (#676) moved vllm, torch, transformers, accelerate, fsspec
+# and setuptools to fixed releases, and ray is no longer installed; the wandb-core ids
+# trivy found inside the wandb 0.28.2 binary went with the raise to wandb 0.31.2, and
+# filelock's (CVE-2026-112940 / GHSA-v4x8-3wr5-3wq8) with the raise to 4.2.x (#752).

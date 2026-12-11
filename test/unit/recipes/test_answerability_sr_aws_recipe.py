@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for the granite-switch answerability-sr recipe on AWS.
 
@@ -37,7 +25,7 @@ from gbcli.utils.buildutil import apply_parameters
 
 _REPO = pathlib.Path(__file__).resolve().parents[3]
 _RECIPE = _REPO / "recipes" / "granite-switch" / "skypilot" / "aws" / "answerability-sr"
-# setup-local-space.sh fills in its EFS id and region for the user's own space.
+# setup-local-space.sh fills in its EFS id and region in the user's GB home.
 _ENV = (
     _REPO
     / "recipes"
@@ -217,6 +205,72 @@ def test_single_gpu_train_runs_sr_train_into_the_efs(tmp_path):
     assert "    cross_stream: 16" in cfg.splitlines()
     saved = json.loads((out / "adapter_config.json").read_text())
     assert saved["base_model_name_or_path"] == "ibm-granite/granite-4.2-8b"
+
+
+def test_train_writes_the_whole_sr_config(tmp_path):
+    """The command's printf writes the SR training config line by line. A
+    dropped or misspelled key would otherwise surface only in a GPU run, as a
+    wrong loss mask or a key sr-train rejects."""
+    _run(tmp_path, "train", "RUN_ID=t1")
+    cfg = yaml.safe_load((tmp_path / "work" / "sr_answerability.yaml").read_text())
+    data = tmp_path / "repo" / "train"
+    assert cfg == {
+        "model": {"base": str(tmp_path / "base")},
+        "data": {
+            "train_path": str(data / "train.jsonl"),
+            "val_path": str(data / "test.jsonl"),
+            "max_length": 8192,
+            "assistant_marker": "<|im_start|>assistant\n<think></think>",
+        },
+        "adapter": {
+            "target_modules": {
+                "q_proj": 16,
+                "o_proj": 16,
+                "gate_proj": 16,
+                "up_proj": 16,
+                "down_proj": 16,
+                "cross_stream": 16,
+            },
+            "alpha": 32,
+            "dropout": 0.05,
+            "last_context_token": "</think>",
+            "last_token": "<|im_end|>",
+        },
+        "optimizer": {
+            "name": "adamw_torch",
+            "learning_rate": 5.0e-05,
+            "weight_decay": 0.01,
+        },
+        "scheduler": {"type": "cosine", "warmup_ratio": 0.05},
+        "batch": {
+            "per_device_train": 1,
+            "gradient_accumulation": 8,
+            "per_device_eval": 4,
+            "gradient_checkpointing": True,
+        },
+        "validation": {
+            "strategy": "epoch",
+            "load_best_model_at_end": True,
+            "metric_for_best_model": "eval_loss",
+            "greater_is_better": False,
+            "early_stopping_patience": 3,
+            "stop_on_nan": True,
+        },
+        "save": {
+            "strategy": "epoch",
+            "total_limit": 3,
+            "output_dir": str(
+                tmp_path / "efs/granite-switch/answerability-sr/adapters/t1"
+            ),
+        },
+        "runtime": {
+            "num_train_epochs": 3,
+            "seed": 0,
+            "logging_steps": 1,
+            "dataloader_num_workers": 4,
+            "report_to": ["tensorboard"],
+        },
+    }
 
 
 def test_ddp_train_runs_accelerate_with_one_process_per_gpu(tmp_path):

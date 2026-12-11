@@ -1,23 +1,11 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """``get_user`` resolves the stored GitHub identity without a /user round-trip,
 and the 401 error raised by the gbserver helpers carries a re-login hint."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 
@@ -27,6 +15,7 @@ from gbcli.utils.gbserver_errors import (
     GBServerHTTPError,
     gbserver_http_error,
 )
+from gbcommon.types.deploymentconfig import DeploymentConfig
 
 pytestmark = pytest.mark.standalone
 
@@ -51,7 +40,12 @@ def github_creds(tmp_path):
         patch(
             "gbcli.utils.gbcredentials.get_local_gb_config", return_value=str(tmp_path)
         ),
-        patch("gbcommon.types.gbenvconfig.is_standalone", return_value=False),
+        patch.object(
+            DeploymentConfig,
+            "api_key_only",
+            new_callable=PropertyMock,
+            return_value=False,
+        ),
         patch(
             "gbcli.utils.gh_auth.get_gh_credentials_section",
             return_value="user.github",
@@ -124,8 +118,8 @@ class TestReloginHint:
         [
             (None, "'gb auth login'"),
             ("github", "'gb auth login'"),
-            ("ibmid", "'gb auth login --sso ibm'"),
-            ("apikey", "'gb auth login --gbserver'"),
+            ("sso", "'gb auth login --sso'"),
+            ("apikey", "'gb auth login --api-key'"),
         ],
     )
     def test_hint_follows_default_provider(self, tmp_path, provider, command):
@@ -136,14 +130,24 @@ class TestReloginHint:
                 "gbcli.utils.cli_config.get_local_gb_config",
                 return_value=str(tmp_path),
             ),
-            patch("gbcommon.types.gbenvconfig.is_standalone", return_value=False),
+            patch.object(
+                DeploymentConfig,
+                "api_key_only",
+                new_callable=PropertyMock,
+                return_value=False,
+            ),
         ):
             assert command in gbserver_errors.relogin_hint()
             assert command in GBServerAuthError("Invalid token").detail
 
     def test_standalone_points_at_gbserver_login(self):
-        with patch("gbcommon.types.gbenvconfig.is_standalone", return_value=True):
-            assert "'gb auth login --gbserver'" in gbserver_errors.relogin_hint()
+        with patch.object(
+            DeploymentConfig,
+            "api_key_only",
+            new_callable=PropertyMock,
+            return_value=True,
+        ):
+            assert "'gb auth login --api-key'" in gbserver_errors.relogin_hint()
 
     def test_corrupt_credentials_fall_back_without_exiting(self, tmp_path):
         """GBCredentials() would sys.exit() on bad TOML; building an error must not."""
@@ -152,7 +156,12 @@ class TestReloginHint:
             patch(
                 "gbcli.utils.cli_config.get_local_gb_config", return_value=str(tmp_path)
             ),
-            patch("gbcommon.types.gbenvconfig.is_standalone", return_value=False),
+            patch.object(
+                DeploymentConfig,
+                "api_key_only",
+                new_callable=PropertyMock,
+                return_value=False,
+            ),
         ):
             assert "'gb auth login'" in gbserver_errors.relogin_hint()
 

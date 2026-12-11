@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 import pytest
 
 pytestmark = pytest.mark.standalone
@@ -18,7 +20,6 @@ _FAKE_EMAIL = "test@example.com"
 _PUBLIC_SPACE = StoredSpace(
     name=PUBLIC_SPACE_NAME,
     git_repo_uri="http://foo.bar/public",
-    lakehouse_namespace="lhnamespace_public",
 )
 
 

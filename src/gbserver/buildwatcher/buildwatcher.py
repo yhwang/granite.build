@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 Watch the admin metadata tables for new builds, cancellations, etc.
@@ -137,9 +125,9 @@ class BuildWatcher:
     # Do NOT lock while holding the _builds_lock, since we lock the build_lock inside this lock.
     _wait_lock: threading.Lock
 
-    # Lakehouse storage
+    # Admin storage
     storage: SingletonAdminStorage
-    # thread that monitor Lakehouse, start/manage builds, etc.
+    # thread that monitors pending builds, starts/manages builds, etc.
     worker_thread: Optional[threading.Thread] = None
 
     # Event to stop all threads
@@ -212,12 +200,12 @@ class BuildWatcher:
 
     def __start_worker_thread(self: Self) -> None:
         """
-        Start a thread to monitor Lakehouse for pending builds
+        Start a thread to watch for pending builds
         and threads to run those builds.
         """
         logger.debug("BuildWatcher.start start")
         if self.worker_thread is not None:
-            logger.error("lakehouse monitoring thread is already running")
+            logger.error("build monitoring thread is already running")
             return
         # daemon=True so a watcher that is never explicitly stopped (e.g. a test or
         # embedded server that forgets to call stop()) can't keep the process alive

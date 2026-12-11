@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """SkyPilot environment backend (unmanaged mode).
 
 Manages build step execution on SkyPilot-provisioned pods/VMs using
@@ -9,6 +11,7 @@ require it unless a Skypilot environment is actually configured.
 
 import asyncio
 import concurrent.futures
+import contextvars
 import functools
 import glob
 import importlib.util
@@ -22,6 +25,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import (
@@ -38,6 +42,7 @@ from typing import (
     Union,
 )
 
+import pydantic
 from tenacity import (
     AsyncRetrying,
     retry,
@@ -47,7 +52,6 @@ from tenacity import (
 )
 
 from gbcommon.types.constants import get_gb_home_dir
-from gbcommon.types.gbenvconfig import is_standalone
 from gbcommon.uri.uri import URI
 from gbserver.environment.environment import Environment, EventLogLineParserConfig
 from gbserver.environment.shared_fs import (
@@ -63,6 +67,7 @@ from gbserver.spaces.hf_push_config import (
 from gbserver.types.buildconfig import BuildTargetStepConfig
 from gbserver.types.buildevent import EntityRunMetadata
 from gbserver.types.constants import FILE_SCHEME, GBSERVER_LOG_RECORD_MAX_CHARS
+from gbserver.types.deployment import is_standalone_server
 from gbserver.types.environment.environment import EnvironmentVariableConfig
 from gbserver.types.environment.skypilot import StepSkypilotConfig
 from gbserver.types.environmentconfig import EnvironmentConfig
@@ -81,6 +86,7 @@ from gbserver.utils.unwrap_errors import (
 if TYPE_CHECKING:
     from gbserver.monitoring.logfile_monitor import LogFileMonitor
     from gbserver.resilience.retry_handler import RetryStrategy
+    from gbserver.types.stepconfig import StepEnvironmentTypeConfig
 
 logger = get_logger(__name__)
 
@@ -90,7 +96,12 @@ if HAS_SKYPILOT:
     import sky
     import sky.exceptions
 
+    from gbserver.environment import skypilot_kube
     from gbserver.utils import sky_patches
+
+    # Requests built while an environment instance's kube_configs scope is
+    # active carry its own KUBECONFIG; a no-op everywhere else.
+    skypilot_kube.install()
 else:
     sky = None  # type: ignore[assignment]
     sky_patches = None  # type: ignore[assignment]
@@ -177,7 +188,7 @@ _DEFAULT_POLL_INTERVAL_SECONDS = 300
 # When a job-status poll keeps failing, how long before the cluster is declared
 # gone and torn down. Time, not a count: a count shrinks with the poll interval,
 # and at a 30 s interval three failures were a ~90 s SSH blip -- which is what
-# killed healthy BlueVela training runs. Both are overridable per step through the
+# killed healthy SLURM training runs. Both are overridable per step through the
 # monitor config (``poll_failure_grace_seconds`` / ``poll_failure_max_seconds``).
 # The grace defaults on only for _SSH_HPC_CLOUDS, whose status polls ride an SSH
 # login node; elsewhere a lost cluster is usually a real preemption, and the
@@ -348,6 +359,201 @@ def _slurm_tracks_memory(cluster: str) -> bool:
         tracked,
     )
     return tracked
+
+
+# A partition's MaxMemPerCPU, cached in this process per (cluster, partition):
+# a read for an hour, a failed probe for five minutes, so a wedged login node
+# costs one probe timeout per partition rather than one per launch.
+_SLURM_MAX_MEM_PER_CPU_TTL_S = 3600.0
+_SLURM_MAX_MEM_PER_CPU_FAILURE_TTL_S = 300.0
+_SLURM_MAX_MEM_PER_CPU_PROBE_TIMEOUT_S = 30
+_slurm_max_mem_per_cpu_cache: Dict[Tuple[str, str], Tuple[float, Optional[int]]] = {}
+
+# SkyPilot's SLURM defaults when a launch names no cpus: 2 without GPUs
+# (sky/catalog/slurm_catalog.py _DEFAULT_NUM_VCPUS), and 4 per GPU with them
+# (sky/clouds/slurm.py, _DEFAULT_NUM_VCPUS_WITH_GPU * acc_count).
+_SLURM_DEFAULT_CPUS = 2
+_SLURM_DEFAULT_CPUS_PER_GPU = 4
+
+
+def _parse_max_mem_per_cpu_mb(scontrol_partition: str) -> Optional[int]:
+    """Read ``MaxMemPerCPU`` (MB) from ``scontrol show partition`` output.
+
+    :param scontrol_partition: the command's stdout (``-o`` one-line or the
+        multi-line form).
+    :returns: the limit in MB, or ``None`` when the partition sets none
+        (``UNLIMITED``, absent, or 0).
+    """
+    match = re.search(r"\bMaxMemPerCPU=(\d+)\b", scontrol_partition)
+    if not match:
+        return None
+    value = int(match.group(1))
+    return value or None
+
+
+def _slurm_max_mem_per_cpu_mb(cluster: str, partition: str) -> Optional[int]:
+    """A SLURM partition's ``MaxMemPerCPU`` in MB, or ``None`` if it has none.
+
+    Slurm raises a job's CPU count when its memory exceeds
+    ``cpus * MaxMemPerCPU``. The job then carries ``SLURM_CPUS_PER_TASK`` (the
+    raised count) next to ``SLURM_TRES_PER_TASK`` (the requested one), and an
+    ``srun`` that passes no CPU count -- SkyPilot's Pyxis container-setup step
+    -- aborts on the mismatch, one second after allocation (issue #749).
+    Blocking (SSH); call it via ``_sky_submit_to_thread``. A probe failure is
+    logged and returns ``None``, which leaves the request unchanged.
+
+    :param cluster: the SLURM cluster alias (the SSH ``Host``).
+    :param partition: the partition the job is submitted to.
+    :returns: the limit in MB, or ``None``.
+    """
+    key = (cluster, partition)
+    cached = _slurm_max_mem_per_cpu_cache.get(key)
+    if cached is not None and cached[0] > time.time():
+        return cached[1]
+    try:
+        from sky.provision.slurm import utils as slurm_utils
+
+        rc, stdout, stderr = slurm_utils.run_on_login_node(
+            cluster,
+            f"scontrol show partition {shlex.quote(partition)} -o",
+            timeout=_SLURM_MAX_MEM_PER_CPU_PROBE_TIMEOUT_S,
+        )
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        # Fail safe: an unreadable limit leaves the request as written.
+        logger.warning(
+            "SLURM cluster %s: could not read MaxMemPerCPU for partition %s (%s); "
+            "not checking cpus against memory",
+            cluster,
+            partition,
+            e,
+        )
+        _slurm_max_mem_per_cpu_cache[key] = (
+            time.time() + _SLURM_MAX_MEM_PER_CPU_FAILURE_TTL_S,
+            None,
+        )
+        return None
+    if rc != 0:
+        logger.warning(
+            "SLURM cluster %s: `scontrol show partition %s` failed (rc=%s: %s); "
+            "not checking cpus against memory",
+            cluster,
+            partition,
+            rc,
+            (stderr or "").strip()[:200],
+        )
+        _slurm_max_mem_per_cpu_cache[key] = (
+            time.time() + _SLURM_MAX_MEM_PER_CPU_FAILURE_TTL_S,
+            None,
+        )
+        return None
+    value = _parse_max_mem_per_cpu_mb(stdout)
+    _slurm_max_mem_per_cpu_cache[key] = (
+        time.time() + _SLURM_MAX_MEM_PER_CPU_TTL_S,
+        value,
+    )
+    return value
+
+
+def _memory_request_mb(memory: Any) -> Optional[float]:
+    """A SkyPilot ``memory`` value as MB, or ``None`` if it is not a size.
+
+    Parsed with SkyPilot's own ``parse_memory_resource``, so every form
+    ``sky.Resources`` accepts is read the same way: a bare number or a
+    ``"{n}+"`` minimum (GB), and sizes with a unit (``"64GB"``,
+    ``"65536MB"``, ``"1TB"``, ``"64GB+"``). ``0``/``None`` (no ``--mem``), the
+    per-CPU ratio form (``"{n}x"``) and anything unparseable return ``None``.
+    """
+    if memory is None or isinstance(memory, bool):
+        return None
+    try:
+        from sky.utils import resources_utils
+
+        parsed = resources_utils.parse_memory_resource(
+            memory, "memory", ret_type=float, allow_plus=True, allow_x=True
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        # Not a size SkyPilot would accept: nothing to fit against.
+        return None
+    text = str(parsed).strip()
+    if text.endswith("x"):
+        return None
+    try:
+        gib = float(text.rstrip("+"))
+    except ValueError:
+        return None
+    return gib * 1024 if gib > 0 else None
+
+
+def _cpus_request(cpus: Any) -> Optional[int]:
+    """A SkyPilot ``cpus`` value as the integer ``--cpus-per-task`` it becomes.
+
+    SkyPilot's SLURM provisioner writes ``ceil(float(cpus))``; a ``"{n}+"``
+    minimum is read as ``n``. Returns ``None`` for anything else.
+    """
+    if cpus is None or isinstance(cpus, bool):
+        return None
+    text = str(cpus).strip()
+    if text.endswith("+"):
+        text = text[:-1]
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return math.ceil(value) if value > 0 else None
+
+
+def _accelerator_count(accelerators: Any) -> int:
+    """How many GPUs a SkyPilot ``accelerators`` value asks for (0 if none).
+
+    Reads the forms ``sky.Resources`` takes: ``{"H100": 8}``, ``"H100:8"``, and
+    a bare ``"H100"`` (one GPU). A count that can't be read counts as 1, the
+    floor of what the request asked for.
+    """
+    if not accelerators:
+        return 0
+    if isinstance(accelerators, dict):
+        counts = accelerators.values()
+    else:
+        counts = [
+            str(accelerators).rsplit(":", 1)[1] if ":" in str(accelerators) else 1
+        ]
+    total = 0.0
+    for count in counts:
+        try:
+            total += float(count if count is not None else 1)
+        except (TypeError, ValueError):
+            total += 1
+    return max(1, math.ceil(total))
+
+
+def _fit_slurm_cpus_to_memory(
+    res_config: Dict, max_mem_per_cpu_mb: Optional[int]
+) -> Optional[Tuple[int, int]]:
+    """The CPU count a SLURM request needs for its memory, when it is short.
+
+    :param res_config: the merged resources (``cpus``, ``memory``,
+        ``accelerators``) about to go to ``sky.Resources``.
+    :param max_mem_per_cpu_mb: the partition's ``MaxMemPerCPU``, or ``None``.
+    Assumes one task per node with ``--cpus-per-task=cpus``, which is what
+    SkyPilot submits. A step that sets ``ntasks-per-node`` through
+    ``sbatch_options`` changes the CPUs per node to ``ntasks * cpus``, and this
+    arithmetic no longer matches Slurm's.
+
+    :returns: ``(requested_cpus, needed_cpus)`` when ``memory`` needs more CPUs
+        than the request would get, else ``None``. ``requested_cpus`` is
+        SkyPilot's default when the request names none (2, or 4 per GPU).
+    """
+    if not max_mem_per_cpu_mb:
+        return None
+    memory_mb = _memory_request_mb(res_config.get("memory"))
+    if memory_mb is None:
+        return None
+    requested = _cpus_request(res_config.get("cpus"))
+    if requested is None:
+        gpus = _accelerator_count(res_config.get("accelerators"))
+        requested = _SLURM_DEFAULT_CPUS_PER_GPU * gpus if gpus else _SLURM_DEFAULT_CPUS
+    needed = math.ceil(memory_mb / max_mem_per_cpu_mb)
+    return (requested, needed) if needed > requested else None
 
 
 def _lsf_job_alive(lsf_cluster: str, job_name: str) -> Optional[bool]:
@@ -618,9 +824,88 @@ async def _sky_submit_to_thread(
     :returns: the call's result once the worker thread completes.
     """
     loop = asyncio.get_running_loop()
+    # run_in_executor (unlike asyncio.to_thread) drops contextvars, which carry
+    # the environment instance's request KUBECONFIG (skypilot_kube).
+    context = contextvars.copy_context()
     return await loop.run_in_executor(
-        _get_sky_executor(), functools.partial(func, *args, **kwargs)
+        _get_sky_executor(), context.run, functools.partial(func, *args, **kwargs)
     )
+
+
+def _env_allowed_contexts(cloud_config: Dict) -> Any:
+    """The Kubernetes ``allowed_contexts`` an env's own ``cloud_config`` sets, or None.
+
+    SkyPilot's precedence (``sky.clouds.Kubernetes.existing_allowed_contexts``):
+    the active workspace's value when it sets one, else the top-level one. The
+    active workspace is the env's ``active_workspace``, else ``default``.
+
+    :param cloud_config: The environment's ``cloud_config`` block.
+    :returns: A list of names, ``'all'``, or ``None`` when unset.
+    """
+    workspace = cloud_config.get("active_workspace") or "default"
+    workspaces = cloud_config.get("workspaces")
+    ws = workspaces.get(workspace) if isinstance(workspaces, dict) else None
+    ws_k8s = ws.get("kubernetes") if isinstance(ws, dict) else None
+    if isinstance(ws_k8s, dict) and ws_k8s.get("allowed_contexts") is not None:
+        return ws_k8s["allowed_contexts"]
+    k8s = cloud_config.get("kubernetes")
+    return k8s.get("allowed_contexts") if isinstance(k8s, dict) else None
+
+
+def _env_remote_identities(cloud_config: Dict) -> List[str]:
+    """``kubernetes.remote_identity`` values an env's ``cloud_config`` sets.
+
+    Covers the top-level ``kubernetes`` block and every workspace's. A value may
+    be one string or a list of ``{cluster-pattern: value}`` maps.
+
+    :param cloud_config: The environment's ``cloud_config`` block.
+    :returns: Every value set, in no particular order (empty when unset).
+    """
+    from gbserver.environment.skypilot_kube import remote_identity_values
+
+    blocks = [cloud_config.get("kubernetes")]
+    workspaces = cloud_config.get("workspaces")
+    if isinstance(workspaces, dict):
+        blocks += [
+            ws.get("kubernetes") for ws in workspaces.values() if isinstance(ws, dict)
+        ]
+    return [
+        v
+        for b in blocks
+        if isinstance(b, dict)
+        for v in remote_identity_values(b.get("remote_identity"))
+    ]
+
+
+def _kube_scoped(strict: bool) -> Callable:
+    """Decorate a ``Skypilot`` coroutine so its SkyPilot requests carry its kubeconfig.
+
+    Every request built while the coroutine runs, including in tasks it starts
+    and in ``asyncio.to_thread`` / ``_sky_submit_to_thread`` workers, carries
+    ``KUBECONFIG`` = the user's files + this instance's own file
+    (``skypilot_kube``). Without ``kube_configs`` it does nothing.
+
+    :param strict: Passed to :meth:`Skypilot._kube_request_kubeconfig`: True
+        for setup and launch, False for polls, cleanup and teardown.
+    """
+
+    def decorate(fn: Callable) -> Callable:
+        @functools.wraps(fn)
+        async def wrapper(self: "Skypilot", *args: Any, **kwargs: Any) -> Any:
+            cfg = self.config.config if self.config else {}
+            if not cfg.get("kube_configs") or not HAS_SKYPILOT:
+                return await fn(self, *args, **kwargs)
+            value = await asyncio.to_thread(self._kube_request_kubeconfig, strict)
+            token = skypilot_kube.set_request_kubeconfig(value)
+            try:
+                return await fn(self, *args, **kwargs)
+            finally:
+                skypilot_kube.reset_request_kubeconfig(token)
+
+        wrapper.__kube_scoped__ = strict  # type: ignore[attr-defined]
+        return wrapper
+
+    return decorate
 
 
 def _require_skypilot():
@@ -892,8 +1177,8 @@ _SSH_HPC_CLOUDS = ("slurm", "lsf")
 # autostop=None handling in the launch path), so a cluster launched with
 # down=True is never removed and keeps its allocation. teardown_skypilot downs
 # its td- cluster explicitly on these. Deliberately separate from
-# _SSH_HPC_CLOUDS: this tracks one capability, not HPC-ness. Observed on SLURM
-# (BlueVela); LSF included because it also has autostop forced off.
+# _SSH_HPC_CLOUDS: this tracks one capability, not HPC-ness. Observed on SLURM;
+# LSF included because it also has autostop forced off.
 _CLOUDS_NEEDING_MANUAL_TEARDOWN = ("slurm", "lsf")
 
 # Clouds where SkyPilot supports auto-DOWN but not auto-STOP. A pod cannot be
@@ -1277,6 +1562,10 @@ _NON_TRANSIENT_PROVISION_SUBSTRINGS = (
     "no such identity",
     "invalid privatekey",
     "unprotected private key file",
+    # The kube_configs credential-upload refusal (sky_patches
+    # KUBE_CREDENTIAL_UPLOAD_REFUSED, lowercase like the rest): SkyPilot reports
+    # it as ResourcesUnavailableError, but it's a configuration error.
+    "kube_configs credentials are never uploaded",
 )
 
 
@@ -1351,7 +1640,7 @@ def _is_transient_provision_error(
     if any(s in text for s in _TRANSIENT_PROVISION_SUBSTRINGS):
         return True
     # Callers pass the cloud already resolved from the launch infra; normalize
-    # defensively so a full infra string ("slurm/bluevela") or odd casing still
+    # defensively so a full infra string ("slurm/mycluster") or odd casing still
     # matches. This is NOT a licence to pass the env's default_cloud — a step can
     # override the cloud, and classifying against the override is the point.
     cloud_group = (cloud or "").strip().split("/", 1)[0].lower()
@@ -1554,8 +1843,15 @@ def _is_interactive_auth_stdin_failure(exc: BaseException) -> bool:
     return False
 
 
+from gbserver.environment._skypilot_cos import (
+    DEFAULT_S3PULL_STEP_URI,
+    DEFAULT_S3PUSH_STEP_URI,
+    build_s3_step_config,
+    resolve_step_uri,
+    store_nonneg_int,
+)
 from gbserver.environment._skypilot_metadata import (
-    apply_slurm_comment_override,
+    merge_slurm_sbatch_options,
     normalize_run_metadata,
     task_metadata_labels,
     tracking_metadata,
@@ -1567,6 +1863,23 @@ from gbserver.environment._skypilot_ssh import (
 from gbserver.environment._skypilot_ssh import (
     extract_host_ssh_info as _extract_host_ssh_info,
 )
+
+
+def _s3_run_link(setup_config: Optional[Dict], uri_hash: str) -> str:
+    """The per-run path an s3:// input is bound to, or '' without a run workdir.
+
+    ``<run workdir>/.gb_inputs/<uri hash>``, where the run workdir is the target
+    run's ``$GB_BUILD_WORKDIR`` that ``setup_skypilot`` publishes as
+    ``setup_config.skypilot.build_workdir``. s3pull points it at the version the
+    run leased; it lives in the run dir, so it goes away with the lease.
+
+    :param setup_config: the consuming target's setup config (may be None).
+    :param uri_hash: the input URI's hash (its cache entry name).
+    :returns: the link path, or '' when there is no per-run workdir.
+    """
+    sky = (setup_config or {}).get("skypilot") or {}
+    workdir = sky.get("build_workdir") if isinstance(sky, dict) else None
+    return os.path.join(workdir, ".gb_inputs", uri_hash) if workdir else ""
 
 
 def _escapes_parent(rel_path: str) -> bool:
@@ -1619,7 +1932,7 @@ def _reject_host_mount_source(source: str) -> None:
     :param source: an absolute path or ``file://`` URI from a ``file_mounts`` entry.
     :raises ValueError: if the server is not STANDALONE.
     """
-    if not is_standalone():
+    if not is_standalone_server():
         raise ValueError(
             f"file_mounts source {source!r} names a path on the gbserver host; "
             "only paths inside the step directory (or remote URIs such as "
@@ -1637,7 +1950,7 @@ def _require_inside_step_dir(source: str, base: Path) -> None:
     :param base: the step's asset dir.
     :raises ValueError: if not STANDALONE and the resolved source leaves ``base``.
     """
-    if is_standalone():
+    if is_standalone_server():
         return
     if not (base / source).resolve().is_relative_to(base.resolve()):
         raise ValueError(
@@ -1687,7 +2000,7 @@ def _resolve_local_mount_source(source: str, asset_dir: Union[Path, str, None]) 
             f"source"
         )
     if asset_dir is None:
-        if not is_standalone():
+        if not is_standalone_server():
             raise ValueError(
                 f"file_mounts source {source!r} is relative but there is no step "
                 "directory to resolve it against"
@@ -1805,7 +2118,7 @@ def _job_log_dir(
     Uses the native LSF layout (``build_workspace_sub_dir``) under
     ``shared_workdir``:
     ``<shared_workdir>/llm-build-<build_id>/target-<target>/target-run-<id>/
-    step-<step>/step-run-<id>/launch-<launch_id>/outputs``. On bluevela, where
+    step-<step>/step-run-<id>/launch-<launch_id>/outputs``. On a cluster where
     ``shared_workdir`` equals the LSF ``workspace.remote_dir``, a SkyPilot job's
     ``job.log`` lands exactly where an LSF job's does, so whatever collects LSF
     logs from there sees both. It is outside the per-run workdir
@@ -2125,7 +2438,7 @@ def _build_skypilot_mounts(
 
 
 def _inline_hf_download_cmd(pull_info: Dict[str, Any]) -> str:
-    """The ``hf download`` line an inline hfpull adds to a step's setup script.
+    """The ``hf download`` lines an inline hfpull adds to a step's setup script.
 
     Every value is ``shlex.quote``d, so a ``"``, ``$`` or backtick in one can
     neither break the setup line nor be expanded by the shell. The repo and
@@ -2134,23 +2447,45 @@ def _inline_hf_download_cmd(pull_info: Dict[str, Any]) -> str:
     ``pullasset_hfstore`` refuses one containing ``$``.
 
     :param pull_info: A binding's ``_hfpull`` dict (``repo``, ``path``, and the
-        optional ``revision``, ``type`` and ``path_in_repo``; with a path in the
-        repo only it is downloaded, as ``HfURI.pull`` does).
-    :returns: The shell command line.
+        optional ``revision``, ``type`` and ``path_in_repo``). With a path in the
+        repo, only it is downloaded, and a second line exits the setup when it
+        matched nothing, as ``HfURI.pull`` does.
+    :returns: The shell command line(s).
     """
+    from gbcommon.uri.hf import hf_path_patterns
+
+    dest = str(pull_info["path"])
     cmd = (
         f"hf download {shlex.quote(str(pull_info['repo']))} "
-        f"--local-dir {shlex.quote(str(pull_info['path']))}"
+        f"--local-dir {shlex.quote(dest)}"
     )
     if pull_info.get("revision"):
         cmd += f" --revision {shlex.quote(str(pull_info['revision']))}"
     if pull_info.get("type"):
         cmd += f" --repo-type {shlex.quote(str(pull_info['type']))}"
     path_in_repo = str(pull_info.get("path_in_repo") or "").strip("/")
-    if path_in_repo:
-        for pattern in (path_in_repo, f"{path_in_repo}/*"):
-            cmd += f" --include {shlex.quote(pattern)}"
-    return cmd
+    if not path_in_repo:
+        return cmd
+    # huggingface_hub < 1.0 parses --include as nargs="*" without append, so a
+    # repeated --include keeps only the LAST one and a file-scoped path matched
+    # nothing; 1.x appends repeats and takes one value per flag. The step's image
+    # decides which CLI runs, so pick the form at run time.
+    file_pat, dir_pat = (shlex.quote(p) for p in hf_path_patterns(path_in_repo))
+    download = (
+        "if hf version 2>/dev/null | grep -q '^huggingface_hub version: 0\\.'; then "
+        f"{cmd} --include {file_pat} {dir_pat}; "
+        f"else {cmd} --include {file_pat} --include {dir_pat}; fi"
+    )
+    # A failed test left of `||` does not trip the setup's `set -e`, and a bare
+    # `[ -e ]` would fail with no message: report it and exit.
+    missing = (
+        f"hfpull: '{path_in_repo}' matched nothing in {pull_info['repo']} "
+        f"(type={pull_info.get('type')}, rev={pull_info.get('revision')})"
+    )
+    return (
+        f"{download}\n[ -e {shlex.quote(f'{dest}/{path_in_repo}')} ] || "
+        f"{{ echo {shlex.quote(missing)} >&2; exit 1; }}"
+    )
 
 
 def aws_credentials_present() -> bool:
@@ -2171,62 +2506,89 @@ def aws_credentials_present() -> bool:
     return has_key_pair or bool(os.environ.get("AWS_PROFILE"))
 
 
-def _num_nodes_from_configs(
-    compute_config: Dict,
-    launcher_config: Dict,
-    config: Dict,
-    cloud: str = "",
-) -> int:
-    """Resolve the node count for a ``sky.Task``.
+def _parse_num_nodes(value: Any, key: str) -> int:
+    """Parse one layer's ``num_nodes`` as the launch uses it.
 
-    ``num_nodes`` is a ``sky.Task`` field, not a ``sky.Resources`` one, so it
-    is resolved separately from the resource layers and is NOT read from
-    ``resources``. Precedence mirrors the cpus/memory layering (last wins):
+    Fail fast rather than fall back to one node: a bad value (an unsubstituted
+    parameter, say) would otherwise run single-node and report success, the
+    outcome the resolver exists to prevent.
 
-    1. ``config.compute_config.num_nodes`` — the portable surface. This key
-       already exists for k8s/lsf/runpod, so one build.yaml expresses a
-       multi-node request across environments.
-    2. ``launcher_config.num_nodes``
-    3. ``config.launcher_config.num_nodes`` (from build.yaml)
-
-    A ``num_nodes`` placed under ``resources`` is dropped by
-    ``sky.Resources``, silently, so it is warned about here rather than left
-    to fail as a single-node run that looks successful.
-
-    :param compute_config: The step's raw ``compute_config`` dict.
-    :param launcher_config: The resolved launcher config.
-    :param config: The step config (its ``launcher_config`` wins).
-    :param cloud: Normalized target cloud, used only for the preflight check.
-    :returns: Node count, at least 1.
-    :raises ValueError: If a ``num_nodes`` is not an integer >= 1.
+    :param value: The layer's ``num_nodes`` value (not ``None``).
+    :param key: The layer's key path, named in the error.
+    :returns: The node count, at least 1.
+    :raises ValueError: If ``value`` is not a whole number >= 1.
     """
-    num_nodes = 1
-    for source in (
-        compute_config,
-        launcher_config,
-        config.get("launcher_config", {}) or {},
-    ):
-        value = (source or {}).get("num_nodes")
-        if value is None:
-            continue
-        # Fail fast rather than fall back to one node: a bad value (an
-        # unsubstituted parameter, say) would otherwise run single-node and
-        # report success, the outcome this resolver exists to prevent.
+    try:
+        # bool subclasses int, so int(True) == 1 would let a YAML `true` (or a
+        # bad substitution) through as one node.
+        if isinstance(value, bool):
+            raise ValueError
+        parsed = int(value)
         # int() truncates a float, so 2.5 would quietly become 2: accept a
         # float only when it is already whole (YAML's `2.0`).
-        try:
-            parsed = int(value)
-            if isinstance(value, float) and parsed != value:
-                raise ValueError
-        except (TypeError, ValueError):
-            raise ValueError(
-                f"num_nodes={value!r} is not an integer; set compute_config."
-                "num_nodes to a whole number of nodes >= 1."
-            ) from None
-        if parsed < 1:
-            raise ValueError(f"num_nodes={parsed} is invalid; it must be >= 1.")
-        num_nodes = parsed
+        if isinstance(value, float) and parsed != value:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"{key}={value!r} is not an integer; set {key} to a whole number of "
+            "nodes >= 1."
+        ) from None
+    if parsed < 1:
+        raise ValueError(f"{key}={parsed} is invalid; it must be >= 1.")
+    return parsed
 
+
+def _resolve_num_nodes(
+    compute_config: Any, launcher_config: Any, config: Dict
+) -> Tuple[int, str]:
+    """Resolve ``num_nodes`` across its layers, the last one set winning.
+
+    Precedence mirrors the cpus/memory layering:
+
+    1. ``config.compute_config.num_nodes``: the portable surface. This key
+       already exists for k8s/lsf/runpod, so one build.yaml expresses a
+       multi-node request across environments.
+    2. ``launcher_config.num_nodes``: the step's launcher block.
+    3. ``config.launcher_config.num_nodes`` (from build.yaml).
+
+    :param compute_config: The step's raw ``compute_config``.
+    :param launcher_config: The resolved launcher config.
+    :param config: The step config (its ``launcher_config`` wins).
+    :returns: The node count (1 when no layer sets it) and the key path it came
+        from (``""`` when none did).
+    :raises ValueError: If a layer is not a mapping, or a count is not a whole
+        number >= 1.
+    """
+    num_nodes, resolved_from = 1, ""
+    for name, layer in (
+        ("compute_config", compute_config),
+        ("launchers.<name>.config", launcher_config),
+        ("launcher_config", config.get("launcher_config")),
+    ):
+        if layer is None:
+            continue
+        if not isinstance(layer, dict):
+            raise ValueError(f"{name} must be a mapping, got {type(layer).__name__}.")
+        value = layer.get("num_nodes")
+        if value is None:
+            continue
+        key = f"{name}.num_nodes"
+        num_nodes, resolved_from = _parse_num_nodes(value, key), key
+    return num_nodes, resolved_from
+
+
+def _warn_misplaced_num_nodes(
+    launcher_config: Dict, config: Dict, num_nodes: int
+) -> None:
+    """Warn about a ``num_nodes`` placed under ``resources``.
+
+    ``sky.Resources`` drops it silently, so without the warning it would fail
+    as a single-node run that looks successful.
+
+    :param launcher_config: The resolved launcher config.
+    :param config: The step config.
+    :param num_nodes: The resolved count, named in the warning.
+    """
     # `or {}` on every layer: a present-but-null `resources:` key returns None
     # from .get(), not the default.
     misplaced = (launcher_config.get("resources") or {}).get("num_nodes") or (
@@ -2242,9 +2604,101 @@ def _num_nodes_from_configs(
             num_nodes,
         )
 
+
+def _num_nodes_from_configs(
+    compute_config: Dict,
+    launcher_config: Dict,
+    config: Dict,
+    cloud: str = "",
+) -> int:
+    """Resolve the node count for a ``sky.Task``, at launch.
+
+    ``num_nodes`` is a ``sky.Task`` field, not a ``sky.Resources`` one, so it
+    is resolved separately from the resource layers (see
+    :func:`_resolve_num_nodes`) and is NOT read from ``resources``.
+
+    :param compute_config: The step's raw ``compute_config`` dict.
+    :param launcher_config: The resolved launcher config.
+    :param config: The step config (its ``launcher_config`` wins).
+    :param cloud: Normalized target cloud, used only for the preflight check.
+    :returns: Node count, at least 1.
+    :raises ValueError: As :func:`_resolve_num_nodes`.
+    """
+    num_nodes, _ = _resolve_num_nodes(compute_config, launcher_config, config)
+    _warn_misplaced_num_nodes(launcher_config, config, num_nodes)
     if num_nodes > 1:
         _check_multinode_supported(cloud, num_nodes)
     return num_nodes
+
+
+def validate_launch_num_nodes(
+    step_env_config: Optional["StepEnvironmentTypeConfig"],
+    launcher_config: Optional[Dict],
+    config: Any,
+    env_type: str = "Skypilot",
+) -> int:
+    """Resolve ``num_nodes`` from a step's filled configs, as its launch will.
+
+    The step-creation check behind :class:`SkypilotLaunchConfigCheck`: a
+    malformed count, or more than one node for a step that sets
+    ``single_node``, fails the step before anything is launched or
+    provisioned. The launch resolves the count again and leaves the
+    misplaced-``resources`` warning and the LSF multi-node preflight (which
+    needs the target cloud) to that pass.
+
+    :param step_env_config: The step's environment config (``None``: no flag).
+    :param launcher_config: The filled launcher block ``config``.
+    :param config: The filled step config; ``compute_config`` and the build's
+        ``launcher_config`` live here.
+    :param env_type: The step's ``environment_configs`` key, named in the
+        ``single_node`` error.
+    :returns: The resolved node count.
+    :raises ValueError: If the step config is not a mapping, as
+        :func:`_resolve_num_nodes`, or if ``single_node`` is set and the count
+        resolves to more than 1.
+    """
+    config = {} if config is None else config
+    # TargetStepRun only warns when the filled step config is not a dict, and
+    # this runs for every SkyPilot step.
+    if not isinstance(config, dict):
+        raise ValueError(
+            f"The step config must be a mapping, got {type(config).__name__}."
+        )
+    num_nodes, resolved_from = _resolve_num_nodes(
+        config.get("compute_config"), launcher_config, config
+    )
+    if getattr(step_env_config, "single_node", False) and num_nodes != 1:
+        raise ValueError(
+            f"num_nodes resolved to {num_nodes} (from {resolved_from}), but this "
+            f"step is single-node (environment_configs.{env_type}.single_node); "
+            "set num_nodes to 1 or remove it."
+        )
+    return num_nodes
+
+
+class SkypilotLaunchConfigCheck:  # pylint: disable=too-few-public-methods
+    """``validate_launch_config`` shared by ``Skypilot`` and ``Skypilot_managed``.
+
+    Listed before ``Environment`` in both classes' bases so it overrides the
+    base method, which refuses ``single_node``.
+    """
+
+    type: str
+
+    def validate_launch_config(
+        self: Self,
+        step_env_config: "StepEnvironmentTypeConfig",
+        launcher_config: Dict,
+        config: Dict,
+    ) -> None:
+        """Resolve ``num_nodes`` as the launch will and enforce ``single_node``.
+
+        See :meth:`Environment.validate_launch_config` and
+        :func:`validate_launch_num_nodes`.
+        """
+        validate_launch_num_nodes(
+            step_env_config, launcher_config, config, env_type=self.type
+        )
 
 
 def _resolve_infra_and_zone(
@@ -2437,7 +2891,7 @@ def _merge_sbatch_export_items(
 _PROVIDER_UNSET = object()
 
 
-class Skypilot(Environment):
+class Skypilot(SkypilotLaunchConfigCheck, Environment):
     """SkyPilot environment — provisions pods/VMs for step execution (unmanaged)."""
 
     # Class-level semaphore so the cap applies across all Skypilot
@@ -2489,6 +2943,11 @@ class Skypilot(Environment):
         **kwargs,
     ) -> None:
         self._cluster_names: Dict[str, str] = {}  # launch_id -> cluster_name
+        # kube_configs: this instance's own kubeconfig file, written on first
+        # use (see _kube_request_kubeconfig), and the lock serializing that.
+        self._kube_file: Optional[Path] = None
+        self._kube_lock = threading.Lock()
+        self._kube_warned = False
         self._job_ids: Dict[str, int] = {}  # launch_id -> sky job_id
         # launch_id -> LSF cluster name (the ~/.lsf/config host), for lsf launches
         # only: what the poll loop asks `bjobs` before tearing a cluster down.
@@ -2598,6 +3057,164 @@ class Skypilot(Environment):
         """This environment's ``cloud_config`` block, or ``None``."""
         cfg = self.config.config if self.config else {}
         return cfg.get("cloud_config") or None
+
+    def _kube_config_entries(self: Self) -> List[Any]:
+        """This environment's ``kube_configs`` entries, validated.
+
+        :returns: The ``KubeConfigEntry`` list (empty when unset).
+        :raises ValueError: If ``kube_configs`` is malformed or unpinned, or the
+            env's config asks for something ``kube_configs`` can't be used with.
+        """
+        raw = (self.config.config if self.config else {}).get("kube_configs")
+        if not raw:
+            return []
+        entries = self._parse_kube_config_entries(raw)
+        self._check_kube_contexts_allowed(entries)
+        self._check_kube_identity_settings()
+        return entries
+
+    def _parse_kube_config_entries(self: Self, raw: Any) -> List[Any]:
+        """``kube_configs`` as ``KubeConfigEntry`` objects.
+
+        :param raw: The ``kube_configs`` value from the environment config.
+        :returns: The parsed entries.
+        :raises ValueError: If it isn't a list of well-formed entries. The
+            message names fields only: pydantic's echoes the input, which may be
+            a pasted kubeconfig.
+        """
+        from gbserver.types.environmentconfig import KubeConfigEntry
+
+        if not isinstance(raw, list):
+            raise ValueError(
+                f"environment '{self._env_name()}': kube_configs must be a list"
+            )
+        try:
+            return [KubeConfigEntry.model_validate(e) for e in raw]
+        except pydantic.ValidationError as e:
+            fields = sorted({".".join(map(str, err["loc"])) for err in e.errors()})
+            raise ValueError(
+                f"environment '{self._env_name()}': kube_configs entries are "
+                f"malformed (fields {fields}); each needs a context and the name "
+                "of a kubeconfig secret"
+            ) from None
+
+    def _check_kube_contexts_allowed(self: Self, entries: List[Any]) -> None:
+        """Each ``kube_configs`` context must be in the env's ``allowed_contexts``.
+
+        Pinned at the top level or in the active workspace, or
+        ``allowed_contexts: all``: otherwise SkyPilot wouldn't use the context,
+        and a typo would only surface at launch.
+
+        :param entries: The parsed ``kube_configs`` entries.
+        :raises ValueError: If a context isn't allowed.
+        """
+        allowed = _env_allowed_contexts(self._cloud_config() or {})
+        if allowed == "all":
+            return
+        pinned = allowed if isinstance(allowed, list) else []
+        missing = [e.context for e in entries if e.context not in pinned]
+        if missing:
+            raise ValueError(
+                f"environment '{self._env_name()}': kube_configs contexts "
+                f"{missing} must also be listed in "
+                "cloud_config.kubernetes.allowed_contexts (or the active "
+                "workspace's)"
+            )
+
+    def _check_kube_identity_settings(self: Self) -> None:
+        """Refuse settings of this env's that ``kube_configs`` can't be used with.
+
+        Reads only the env's own ``cloud_config``, never the host-shared
+        ``~/.sky/config.yaml``, which other environments rewrite: a value there
+        can change after this check, and an unrelated env's value must not
+        refuse this one. A ``LOCAL_CREDENTIALS`` that reaches SkyPilot another
+        way is refused where the credentials would leave, by the server plugin
+        (``sky_patches._refuse_instance_credential_upload``); this check only
+        reports the env's own setting early.
+
+        :raises ValueError: If the env sets ``remote_identity:
+            LOCAL_CREDENTIALS``, or ``SKYPILOT_KUBECONFIG_REFRESH_INTERVAL_SECONDS``
+            is set.
+        """
+        if os.environ.get("SKYPILOT_KUBECONFIG_REFRESH_INTERVAL_SECONDS"):
+            # SkyPilot's refresh rebuilds a cached client from os.environ at
+            # refresh time, which can be the server's own on a thread without a
+            # request context.
+            raise ValueError(
+                f"environment '{self._env_name()}': kube_configs can't be used "
+                "with SKYPILOT_KUBECONFIG_REFRESH_INTERVAL_SECONDS set"
+            )
+        if "LOCAL_CREDENTIALS" in _env_remote_identities(self._cloud_config() or {}):
+            raise ValueError(
+                f"environment '{self._env_name()}': kube_configs can't be used "
+                "with kubernetes.remote_identity: LOCAL_CREDENTIALS (SkyPilot "
+                "would leave the credentials in a temporary file); use the "
+                "default SERVICE_ACCOUNT"
+            )
+
+    def _kube_request_kubeconfig(self: Self, strict: bool) -> Optional[str]:
+        """The ``KUBECONFIG`` this instance's requests carry, or ``None``.
+
+        ``None`` without ``kube_configs``: requests then behave exactly as
+        before. Otherwise writes this instance's file on first use (or if it
+        has gone missing) and returns the user's kubeconfig files plus that
+        file. An instance's secrets are fixed for its life, so a rotated secret
+        takes effect with the next build's instance. Blocking (file I/O, and on
+        strict calls an API server check), so callers run it off the event
+        loop.
+
+        :param strict: Setup and launch: validate ``kube_configs`` and the
+            server, and raise on a problem. Polls, cleanup and teardown pass
+            False: once the instance's file exists they reuse it without
+            validating again, so a later change elsewhere (another env's
+            ``cloud_config``, say) can't cut a running cluster off from its own
+            ``sky.down``. If they have to build it and can't, the error is
+            logged once and their requests carry a ``KUBECONFIG`` that resolves
+            nothing, so they fail rather than reach a same-named context in the
+            user's or the server's kubeconfig.
+        :raises ValueError: If ``strict`` and ``kube_configs`` is invalid or
+            the API server would drop the per-request ``KUBECONFIG``.
+        :raises SkypilotConfigCollisionError: If ``strict`` and a context clashes
+            with the user's own kubeconfig.
+        """
+        try:
+            if not strict:
+                with self._kube_lock:
+                    existing = self._kube_file
+                if existing is not None and existing.exists():
+                    self._kube_warned = False
+                    return skypilot_kube.request_kubeconfig(existing)
+            entries = self._kube_config_entries()
+            if not entries:
+                return None
+            if strict:
+                _ensure_skypilot_api_running()
+                skypilot_kube.check_server_forwards_kubeconfig(self._env_name())
+            with self._kube_lock:
+                if self._kube_file is None:
+                    self._kube_file = skypilot_kube.instance_kubeconfig_path(
+                        uuid.uuid4().hex[:12]
+                    )
+                    skypilot_kube.remove_when_collected(self, self._kube_file)
+                if not self._kube_file.exists():
+                    doc = skypilot_kube.build_instance_kubeconfig(
+                        entries, self.secrets or {}, self._env_name()
+                    )
+                    skypilot_kube.write_instance_kubeconfig(doc, self._kube_file)
+                path = self._kube_file
+            self._kube_warned = False
+            return skypilot_kube.request_kubeconfig(path)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            if strict:
+                raise
+            if not self._kube_warned:
+                logger.warning(
+                    "environment '%s': kube_configs not applied: %s",
+                    self._env_name(),
+                    e,
+                )
+                self._kube_warned = True
+            return skypilot_kube.unresolvable_kubeconfig()
 
     async def _materialize_ssh_for_launch(
         self: Self, cloud: str, target_alias: Optional[str]
@@ -2774,11 +3391,12 @@ class Skypilot(Environment):
         silently reinterprets a bare ``--gres=gpu:h200:N`` as an H100 request
         unless a typed ``--gpus*`` directive is also present — see issue #510.
         Both follow from the step itself (it requested an accelerator and runs
-        a container image) — but the fixes encode site quirks (BlueVela's
+        a container image) — but the fixes encode site quirks (one site's
         submit filter and its driver library layout), so the generation is
         opt-in: an environment must set ``slurm_gpu_sbatch_directives: true``
-        to receive them (the ibm-bluevela environment does; every other SLURM
-        environment, including the local slurm-docker test fixture, stays off).
+        to receive them (environments rendered from the ``skypilot-slurm`` template
+        do; every other SLURM environment, including the local slurm-docker test
+        fixture, stays off).
 
         Only applies when the step both requests an accelerator and runs a
         container image: a bare-node SLURM step needs neither, and a CPU-only
@@ -2798,8 +3416,8 @@ class Skypilot(Environment):
         :returns: the directives to merge into ``sbatch_options``, or ``{}``
             when they don't apply or the environment has not set
             ``slurm_gpu_sbatch_directives: true`` (off by default — the
-            generated values encode BlueVela's Pyxis/driver setup, so only a
-            BlueVela-like cluster opts in).
+            generated values encode one site's Pyxis/driver setup, so only a
+            cluster like it opts in).
         """
         if not accelerators or not image_id:
             return {}
@@ -3007,6 +3625,7 @@ class Skypilot(Environment):
         base = "-".join(parts).rstrip("-_.")
         return f"{base}{retry}"
 
+    @_kube_scoped(strict=True)
     async def setup_skypilot(
         self: Self,
         setup_id: str,
@@ -3138,6 +3757,7 @@ class Skypilot(Environment):
             "skypilot": {"build_workdir": workdir, "shared_fs_mounts": shared_fs_mounts}
         }
 
+    @_kube_scoped(strict=False)
     async def teardown_skypilot(self: Self, setup_id: str, **kwargs) -> None:
         """Remove the per-run workdir provisioned by ``setup_skypilot``.
 
@@ -3467,6 +4087,109 @@ class Skypilot(Environment):
         mem_str = f"{memory:f}".rstrip("0").rstrip(".")
         return f"{mem_str}+"
 
+    async def _fit_slurm_cpus_for_launch(
+        self: Self,
+        cloud_group: str,
+        target_alias: Optional[str],
+        partition: Optional[str],
+        res_config: Dict,
+    ) -> Dict:
+        """Raise a SLURM request's ``cpus`` to what its memory needs (issue #749).
+
+        When ``memory > cpus * MaxMemPerCPU`` for the partition, Slurm grants
+        ``ceil(memory / MaxMemPerCPU)`` CPUs anyway, but the job's environment
+        then disagrees with its request and SkyPilot's container-setup ``srun``
+        aborts, which surfaces as a provisioning failure retried until
+        ``retry.max_retries`` runs out. Requesting the CPUs Slurm would grant
+        keeps the request and the allocation consistent.
+
+        Applies only to slurm launches that carry a memory size and name both
+        a cluster and a partition, on clusters that schedule memory as a
+        consumable resource (only there is MaxMemPerCPU enforced). With no
+        partition named, SkyPilot picks one from its candidate partitions
+        (``gpu_partition_map``, failover), which gbserver cannot know here, so
+        the request is left as written. A probe failure or timeout also leaves
+        it unchanged.
+
+        :param cloud_group: the normalized target cloud.
+        :param target_alias: the SLURM cluster alias, or ``None``.
+        :param partition: the partition (``zone``) the job is submitted to, or
+            ``None`` when the launch names none.
+        :param res_config: the merged resources about to go to
+            ``sky.Resources``.
+        :returns: ``res_config``, with ``cpus`` raised when the memory needs it.
+        """
+        if (
+            cloud_group != "slurm"
+            or not target_alias
+            or _memory_request_mb(res_config.get("memory")) is None
+        ):
+            return res_config
+        if not partition:
+            logger.debug(
+                "SLURM cluster %s: no partition named; SkyPilot chooses one, so "
+                "cpus are not checked against memory",
+                target_alias,
+            )
+            return res_config
+        # MaxMemPerCPU is only enforced where memory is a consumable resource;
+        # on CR_CPU/CR_Core clusters Slurm never raises the CPUs, and raising
+        # them here would only lengthen the queue wait. Probed directly: the
+        # memory_tracked flag of the launch short-circuits exactly when
+        # resources.memory is set.
+        try:
+            tracks_memory = await asyncio.wait_for(
+                _sky_submit_to_thread(_slurm_tracks_memory, target_alias),
+                timeout=_SLURM_MEMORY_PROBE_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "SLURM cluster %s: SelectTypeParameters probe timed out; not "
+                "checking cpus against memory",
+                target_alias,
+            )
+            return res_config
+        if not tracks_memory:
+            return res_config
+        try:
+            max_mem_per_cpu_mb = await asyncio.wait_for(
+                _sky_submit_to_thread(
+                    _slurm_max_mem_per_cpu_mb, target_alias, partition
+                ),
+                timeout=_SLURM_MAX_MEM_PER_CPU_PROBE_TIMEOUT_S + 10,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "SLURM cluster %s: MaxMemPerCPU probe for partition %s timed out; "
+                "not checking cpus against memory",
+                target_alias,
+                partition,
+            )
+            return res_config
+        fit = _fit_slurm_cpus_to_memory(res_config, max_mem_per_cpu_mb)
+        if fit is None:
+            return res_config
+        requested, needed = fit
+        if _cpus_request(res_config.get("cpus")) is None:
+            change = (
+                f"setting cpus to {needed} (above SkyPilot's default of {requested})"
+            )
+        else:
+            change = f"raising cpus from {requested} to {needed}"
+        logger.warning(
+            "SLURM partition %s on %s allows %s MB per CPU, so memory=%s needs %d "
+            "CPUs; %s (Slurm would grant %d anyway, and a request below that "
+            "aborts the container launch -- issue #749)",
+            partition,
+            target_alias,
+            max_mem_per_cpu_mb,
+            res_config.get("memory"),
+            needed,
+            change,
+            needed,
+        )
+        return {**res_config, "cpus": needed}
+
     async def _slurm_memory_tracked_for_launch(
         self: Self,
         cloud_group: str,
@@ -3568,8 +4291,7 @@ class Skypilot(Environment):
         # SLURM clusters on CR_CPU/CR_Core don't track memory as a consumable
         # resource, so a --mem request can fail scheduling: apply the floor on
         # slurm only when the cluster tracks memory (issue #657 — without it
-        # SkyPilot sends its own 1 GB per CPU, which OOM-killed hfpull on
-        # BlueVela). LSF never
+        # SkyPilot sends its own 1 GB per CPU, which OOM-killed hfpull). LSF never
         # gets it (its cloud can't parse "N+", and an env-wide bsub M covers it).
         # An explicit launcher/build resources.memory still applies everywhere.
         apply_memory = cloud not in _SSH_HPC_CLOUDS or (
@@ -3695,7 +4417,7 @@ class Skypilot(Environment):
             # image's NVMe mount, e.g. /opt/dlami/nvme/..., if you want that). Only
             # exported when a shared_filesystem provider is active: the provider
             # prologue creates it (mkdir -p "$GB_LOCAL_SCRATCH"); plain shared_workdir
-            # envs (bluevela/SLURM/k8s) have no provider, so must not see it.
+            # envs (LSF/SLURM/k8s) have no provider, so must not see it.
             if self._shared_fs_providers():
                 env["GB_LOCAL_SCRATCH"] = (
                     resolve_local_scratch(self.config) or "/tmp/gb-scratch"
@@ -3706,6 +4428,7 @@ class Skypilot(Environment):
             env["GB_JOB_LOG_DIR"] = job_log_dir
         return env
 
+    @_kube_scoped(strict=True)
     async def launch_skypilot(
         self: Self,
         launch_id: str,
@@ -3875,7 +4598,7 @@ class Skypilot(Environment):
                 _warn_unrequested_gpus(compute_config, override_res)
 
             # Build infra string: supports 'cloud/cluster/partition' format
-            # (e.g., 'slurm/mycluster/gpu', 'lsf/bluevela/normal').
+            # (e.g., 'slurm/mycluster/gpu', 'lsf/mycluster/normal').
             infra, zone = self._resolve_infra_and_zone(cloud, override_res, config)
 
             # Normalized target cloud: the first infra segment, lowercased — the
@@ -3952,6 +4675,16 @@ class Skypilot(Environment):
                 # directly, so a bare int is fine there.)
                 **override_res,
             }
+            # A memory request above cpus * MaxMemPerCPU gets more CPUs than it
+            # asked for, which aborts the container launch (issue #749): ask for
+            # them up front. The partition is the infra's third segment or the
+            # separate zone; with neither, the request is left as written.
+            res_config = await self._fit_slurm_cpus_for_launch(
+                cloud_group,
+                probe_alias,
+                infra_parts[2] if len(infra_parts) >= 3 else zone,
+                res_config,
+            )
 
             # num_nodes is a sky.Task field, not a sky.Resources one, so it is
             # resolved separately from res_config above (a num_nodes key placed
@@ -3972,14 +4705,10 @@ class Skypilot(Environment):
                 **((config.get("launcher_config") or {}).get("docker") or {}),
             }
 
-            # Attach build-tracking metadata as a SLURM --comment (searchable via
-            # sjob/squeue/sacct). Safe to set unconditionally: only the SLURM
-            # backend reads it; the slurm section is inert on k8s/cloud/LSF.
-            # Applied BEFORE the per-step sbatch_options merge below so that
-            # deep-merge preserves the comment (an explicit user `comment` in
-            # sbatch_options still wins, as it is merged last).
+            # Build-tracking metadata for the SLURM --comment (searchable via
+            # sjob/squeue/sacct). Applied with the per-step sbatch_options below,
+            # after them, so a step's own `comment` can't replace the tag.
             tracked = tracking_metadata(run_metadata, kwargs)
-            apply_slurm_comment_override(cluster_config_overrides, tracked)
 
             # A shared .sqsh resolved from slurm_image_cache takes precedence
             # over the step's own image_id (build layer over step layer, empty
@@ -4011,31 +4740,27 @@ class Skypilot(Environment):
                 sbatch_options["export"] = _merge_sbatch_export_items(
                     pyxis_directives["export"], sbatch_options["export"]
                 )
-            if sbatch_options:
-                if cloud_group == "slurm":
-                    slurm_over = cluster_config_overrides.get("slurm", {})
-                    cluster_config_overrides["slurm"] = {
-                        **slurm_over,
-                        "sbatch_options": {
-                            **slurm_over.get("sbatch_options", {}),
-                            **sbatch_options,
-                        },
-                    }
-                else:
-                    # Warn only when the step/build explicitly set sbatch_options
-                    # on this (non-SLURM) step. A value inherited solely from the
-                    # env-wide default is a passive no-op here — the build author
-                    # didn't touch it on this step — so log it at DEBUG rather
-                    # than nagging on every non-SLURM step of a SLURM-default env.
-                    explicitly_set = bool(
-                        self._step_sbatch_options(launcher_config, config)
-                    )
-                    log = logger.warning if explicitly_set else logger.debug
-                    log(
-                        "sbatch_options is set but cloud %r is not SLURM; "
-                        "ignoring it.",
-                        cloud_group,
-                    )
+            # The tracking comment is set on every cloud (the slurm section is
+            # inert outside SLURM); sbatch_options only on SLURM.
+            merge_slurm_sbatch_options(
+                cluster_config_overrides,
+                sbatch_options if cloud_group == "slurm" else {},
+                tracked,
+            )
+            if sbatch_options and cloud_group != "slurm":
+                # Warn only when the step/build explicitly set sbatch_options
+                # on this (non-SLURM) step. A value inherited solely from the
+                # env-wide default is a passive no-op here — the build author
+                # didn't touch it on this step — so log it at DEBUG rather
+                # than nagging on every non-SLURM step of a SLURM-default env.
+                explicitly_set = bool(
+                    self._step_sbatch_options(launcher_config, config)
+                )
+                log = logger.warning if explicitly_set else logger.debug
+                log(
+                    "sbatch_options is set but cloud %r is not SLURM; ignoring it.",
+                    cloud_group,
+                )
 
             # A containerized shared_filesystem step relies on SkyPilot's own
             # container run options for the in-container mount: docker_start_cmds
@@ -4615,6 +5340,7 @@ class Skypilot(Environment):
             on_abort=_teardown_cluster,
         )
 
+    @_kube_scoped(strict=False)
     async def monitor_skypilot_monitor(
         self: Self,
         launch_id: str,
@@ -5393,6 +6119,7 @@ class Skypilot(Environment):
                 return
             logger.error("Failed to tear down SkyPilot cluster %s: %s", cluster_name, e)
 
+    @_kube_scoped(strict=False)
     async def cleanup_skypilot(
         self: Self,
         launch_id: Optional[str] = None,
@@ -5431,6 +6158,7 @@ class Skypilot(Environment):
             self._log_lines_parsed.pop(launch_id, None)
             self._job_log_dirs.pop(launch_id, None)
 
+    @_kube_scoped(strict=False)
     async def launch_skypilot_teardown(
         self: Self,
         launch_id: Optional[str] = None,
@@ -5627,6 +6355,42 @@ class Skypilot(Environment):
         """
         return "nccl_error"
 
+    def _worker_cache_dir(
+        self: Self,
+        storeload_config: Any,
+        resolve: Callable[..., str],
+        store_kind: str,
+        uri: Any,
+    ) -> str:
+        """Return a pull cache directory that is valid on the remote workers.
+
+        The storeload ``cache_path`` if set, else ``{shared_workdir}/<x>_cache``
+        via ``resolve`` (``get_hf_cache_dir`` / ``get_cos_cache_dir``). Their
+        last-resort ``~/.cache/gbserver/...`` default is expanded on the
+        gbserver host -- right for Bash/Docker, which run there, but a path on
+        the wrong machine for a SkyPilot worker (a macOS server would send a
+        Linux node to /Users/...). Without a shared filesystem a separate pull
+        step can't hand data to its consumer anyway, so this refuses instead.
+
+        :param storeload_config: the store's pull config (may be None).
+        :param resolve: the store's cache-dir resolver.
+        :param store_kind: store name for the error message (e.g. "s3/cos").
+        :param uri: the URI being pulled, for the error message.
+        :returns: the cache directory to use on the workers.
+        :raises ValueError: when neither ``cache_path`` nor ``shared_workdir``
+            is set.
+        """
+        shared_workdir = resolve_shared_workdir(self.config)
+        config = getattr(storeload_config, "config", None)
+        has_cache_path = isinstance(config, dict) and bool(config.get("cache_path"))
+        if not has_cache_path and not shared_workdir:
+            raise ValueError(
+                f"cannot pull {uri}: a {store_kind} pull on Skypilot "
+                "needs a cache directory on the workers; set the environment's "
+                "shared_workdir or the store's pull config cache_path"
+            )
+        return resolve(storeload_config, default_workdir=shared_workdir)
+
     async def pullasset_hfstore(
         self: Self,
         uri: Optional[URI] = None,
@@ -5646,10 +6410,13 @@ class Skypilot(Environment):
         When ``inline: true`` is set in the storeload config, the download is
         deferred to the main step's setup phase (no separate cluster launched).
         This is required for environments without shared filesystems (e.g. AWS).
+
+        A bucket input is refused: both download paths use ``hf download``,
+        which has no bucket repo type.
         """
-        from gbcommon.uri.hf import HfURI
+        from gbcommon.uri.hf import HfType
         from gbserver.asset.hfstore import Hfstore
-        from gbserver.environment.local_assets import get_hf_cache_dir
+        from gbserver.environment.local_assets import as_hfuri, get_hf_cache_dir
 
         assert isinstance(
             assetstore, Hfstore
@@ -5657,14 +6424,23 @@ class Skypilot(Environment):
 
         self._warn_non_default_mode(storeload_config, uri)
 
-        hfuri = uri if isinstance(uri, HfURI) else HfURI.parse(uri)  # type: ignore[arg-type]
+        hfuri = as_hfuri(uri)
+        if hfuri.get_hf_type() == HfType.BUCKET:
+            # Refuse here, before a cluster is launched for this input, rather
+            # than fail later on the CLI's argument parsing.
+            raise ValueError(
+                f"hf assetstore pull of '{hfuri}': hf:// bucket inputs aren't "
+                "supported on the skypilot environment, because its hfpull step "
+                "and inline download use `hf download`, which has no bucket "
+                "type. Pull the bucket in a target on a K8s, Bash or Docker "
+                "environment instead."
+            )
         shared_workdir = resolve_shared_workdir(self.config)
         cache_dir = Path(
-            get_hf_cache_dir(storeload_config, default_workdir=shared_workdir)
+            self._worker_cache_dir(storeload_config, get_hf_cache_dir, "hf", uri)
         )
-        binding_path = (
-            cache_dir / hfuri.get_owner() / hfuri.get_repo() / hfuri.get_revision()
-        )
+        # The same pull dir as bash and docker, apart per type and host.
+        binding_path = hfuri.pull_dest(cache_dir)
 
         hf_token = assetstore.resolve_token(hfuri) or ""
         # The pull keeps the repo layout under binding_path; a path in the repo
@@ -5824,6 +6600,106 @@ class Skypilot(Environment):
             },
         )
 
+    def _caches_pulled_binding(self: Self, uristr: str) -> bool:
+        """Never reuse a pulled s3:// / cos:// binding across consumers.
+
+        Each consuming target run queues its own s3pull, which takes that run's
+        reader lease on the cache entry (so pruning and eviction can't delete
+        what it reads). The repeat pull is cheap: an unchanged object is kept and
+        unchanged prefix files are hard-linked. Other URIs keep the base caching.
+
+        :param uristr: the URI being pulled.
+        :returns: False for S3/COS URIs, else the base behaviour.
+        """
+        if uristr.startswith(("s3://", "cos://")):
+            return False
+        return super()._caches_pulled_binding(uristr)
+
+    async def pullasset_cosstore(
+        self: Self,
+        uri: Optional[URI] = None,
+        binding: Optional[Any] = None,
+        storeload_config=None,
+        assetstore=None,
+        secrets: Optional[dict] = None,
+        **kwargs,
+    ) -> tuple:
+        """Pull an S3/COS object or prefix onto the cluster via the s3pull step.
+
+        Settings (endpoint, region, credential secret names) come from the
+        dispatched ``assetstore``, so an environment with several Cosstores
+        (one per endpoint) pulls each URI from its own store. With a per-run
+        workdir (``shared_workdir``), the binding is
+        ``<run workdir>/.gb_inputs/<uri hash>``, a link s3pull points at the
+        version this run leased, so every step of the run reads that one version
+        even when other builds re-pull the URI. The shared cache entry is
+        ``<cache>/<uri hash>`` (a directory, as on K8s/LSF; a single object lands
+        inside it under its basename), where ``<cache>`` is the storeload
+        ``cache_path``, else ``{shared_workdir}/cos_cache``. The cache is shared
+        across builds: the s3pull step serializes pulls of a URI with a lock and
+        points the binding (a symlink) at a fresh, complete version, so objects
+        deleted upstream disappear and concurrent pulls never see each other's
+        partial writes. Entries downloaded more than ``cache_max_age_days`` ago
+        (storeload config; default 30, 0 disables) are evicted by later pulls
+        under their own lock, unless a target run that may still read them holds
+        a reader lease (see builtins/steps/skypilot/s3pull/step.yaml).
+
+        :param uri: the ``s3://`` / ``cos://`` URI to pull.
+        :param binding: unused (the binding is derived from the cache path).
+        :param storeload_config: the store's pull config (``cache_path``,
+            ``cache_max_age_days``, ``lease_max_age_days``, ``step_uri`` override).
+        :param assetstore: the dispatched Cosstore.
+        :param secrets: unused; credentials are resolved by the store
+            (``Cosstore.resolve_credentials``, as hf's ``resolve_token``).
+        :returns: ``(binding_config, BuildTargetStepConfig)`` for the s3pull step.
+        :raises AssertionError: if ``assetstore``/``uri`` are not Cosstore/CosURI.
+        :raises ValueError: for an empty uri, a bad endpoint, missing credential
+            secrets, no worker cache directory, or an
+            invalid ``cache_max_age_days`` / ``lease_max_age_days``.
+        """
+        from gbcommon.uri.cos import CosURI
+        from gbserver.asset.cosstore import Cosstore
+        from gbserver.environment.local_assets import get_cos_cache_dir
+
+        if uri is None or uri == "":
+            raise ValueError("Empty uri received for pullasset_cosstore")
+        assert isinstance(
+            assetstore, Cosstore
+        ), f"invalid assetstore: {type(assetstore).__name__} (expected 'Cosstore')"
+        self._warn_non_default_mode(storeload_config, uri)
+        cosuri = uri if isinstance(uri, URI) else URI.get_uri(uri)
+        assert isinstance(cosuri, CosURI), f"expected CosURI, got {type(cosuri)}"
+
+        cache_dir = self._worker_cache_dir(
+            storeload_config, get_cos_cache_dir, "s3/cos", uri
+        )
+        cache_entry = str(Path(cache_dir) / cosuri.hash())
+        # Bind consumers to a per-run link that s3pull points at the version it
+        # leased, not at the shared cache entry: another build's pull re-points
+        # the shared entry, and a running job must not switch versions mid-run.
+        run_link = _s3_run_link(kwargs.get("setup_config"), cosuri.hash())
+        binding_path = run_link or cache_entry
+        step_uri = resolve_step_uri(storeload_config, DEFAULT_S3PULL_STEP_URI)
+        step_config = build_s3_step_config(
+            "s3pull",
+            cosuri,
+            assetstore,
+            cache_entry,
+            run_link=run_link,
+            cache_max_age_days=store_nonneg_int(storeload_config, "cache_max_age_days"),
+            lease_max_age_days=store_nonneg_int(storeload_config, "lease_max_age_days"),
+        )
+        logger.info(
+            "pullasset_cosstore: queuing s3pull step_uri=%s s3=%s dest=%s endpoint=%s",
+            step_uri,
+            step_config["s3pull_config"]["s3_uri"],
+            binding_path,
+            step_config["s3pull_config"]["endpoint_url"],
+        )
+        return {"binding": {"path": binding_path}}, BuildTargetStepConfig(
+            step_uri=step_uri, config=step_config
+        )
+
     async def pushasset_cosstore(
         self: Self,
         binding: Any,
@@ -5833,77 +6709,46 @@ class Skypilot(Environment):
         assetstore=None,
         **kwargs,
     ) -> BuildTargetStepConfig:
-        """Push artifact to S3/COS by queuing the builtin s3push step."""
+        """Push a cluster file or directory to S3/COS via the s3push step.
+
+        Settings come from the dispatched ``assetstore`` (see
+        :meth:`pullasset_cosstore`). A file is copied to the exact object key; a
+        directory is synced under the URI as a prefix.
+
+        :param binding: the output binding; ``binding["path"]`` is the source.
+        :param binding_id: the output's binding id, echoed back by the step so
+            its monitor can mark the artifact pushed.
+        :param storepush_config: the store's push config (``step_uri`` override).
+        :param uri: the ``s3://`` / ``cos://`` destination URI.
+        :param assetstore: the dispatched Cosstore.
+        :returns: the BuildTargetStepConfig for the s3push step.
+        :raises AssertionError: for a bad binding or a non-Cosstore/CosURI.
+        :raises ValueError: for an empty uri, a bad endpoint or missing secrets.
+        """
         from gbcommon.uri.cos import CosURI
-        from gbserver.asset.asset import Asset
+        from gbserver.asset.cosstore import Cosstore
 
         self._warn_non_default_mode(storepush_config, uri)
         if uri is None or uri == "":
             raise ValueError(f"Empty uri received for pushasset: {binding}")
-
         cosuri = uri if isinstance(uri, URI) else URI.get_uri(uri)
         assert isinstance(cosuri, CosURI), f"expected CosURI, got {type(cosuri)}"
-
+        assert isinstance(
+            assetstore, Cosstore
+        ), f"invalid assetstore: {type(assetstore).__name__} (expected 'Cosstore')"
         assert (
             isinstance(binding, dict) and "path" in binding
         ), f"expected binding dict with 'path', got {binding}"
-        local_path = binding["path"]
 
-        metadata = cosuri.get_metadata()
-        bucket_path = metadata["bucket_path"]
-        s3_uri = f"s3://{bucket_path}"
-
-        cos_md = Asset(cosuri).get_metadata() if assetstore else {}
-        cos_config = cos_md.get("config", cos_md) if cos_md else {}
-        endpoint_url = cos_config.get("cos_endpoint", "") if cos_config else ""
-
-        # Resolve AWS credentials from assetstore secrets, environment, or kwargs
-        secrets = kwargs.get("secrets", {}) or {}
-        aws_key_id = (
-            secrets.get("AWS_ACCESS_KEY_ID")
-            or secrets.get("COS_ACCESS_KEY_ID")
-            or os.environ.get("AWS_ACCESS_KEY_ID", "")
+        step_uri = resolve_step_uri(storepush_config, DEFAULT_S3PUSH_STEP_URI)
+        step_config = build_s3_step_config(
+            "s3push", cosuri, assetstore, binding["path"], binding_id or ""
         )
-        aws_secret = (
-            secrets.get("AWS_SECRET_ACCESS_KEY")
-            or secrets.get("COS_SECRET_ACCESS_KEY")
-            or os.environ.get("AWS_SECRET_ACCESS_KEY", "")
-        )
-
-        s3push_config: Dict[str, Any] = {
-            "s3push_config": {
-                "local_path": local_path,
-                "s3_uri": s3_uri,
-                "endpoint_url": endpoint_url,
-            },
-            "launcher_config": {
-                "envs": {
-                    "AWS_ACCESS_KEY_ID": aws_key_id,
-                    "AWS_SECRET_ACCESS_KEY": aws_secret,
-                },
-            },
-        }
-
-        s3push_stepuri = "file://" + str(
-            Path(__file__).parent.parent / "builtins" / "steps" / "s3push"
-        )
-        if (
-            storepush_config is not None
-            and hasattr(storepush_config, "config")
-            and storepush_config.config is not None
-            and "step_uri" in storepush_config.config
-        ):
-            s3push_stepuri = storepush_config.config["step_uri"]
-
         logger.info(
             "pushasset_cosstore: queuing s3push step_uri=%s local=%s s3=%s endpoint=%s",
-            s3push_stepuri,
-            local_path,
-            s3_uri,
-            endpoint_url,
+            step_uri,
+            binding["path"],
+            step_config["s3push_config"]["s3_uri"],
+            step_config["s3push_config"]["endpoint_url"],
         )
-
-        return BuildTargetStepConfig(
-            step_uri=s3push_stepuri,
-            config=s3push_config,
-        )
+        return BuildTargetStepConfig(step_uri=step_uri, config=step_config)

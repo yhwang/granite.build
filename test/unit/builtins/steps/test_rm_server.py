@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Unit tests for the rm-server (reward model FastAPI) step asset.
 
 rm-server is a declarative SERVICE step.yaml companion to bcb-server. It launches
@@ -16,7 +18,7 @@ from gbserver.utils.template import fill_template
 REPO_ROOT = Path(__file__).resolve().parents[4]
 RM_STEP_YAML = (
     REPO_ROOT
-    / "configurations/assets/environments/skypilot/lsf/ibm-bluevela/steps/rm-server/step.yaml"
+    / "configurations/templates/environments/skypilot-lsf/steps/rm-server/step.yaml"
 )
 
 

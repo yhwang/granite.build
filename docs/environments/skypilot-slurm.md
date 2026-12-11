@@ -211,7 +211,7 @@ clear), so a space running it defines exactly **one** secret:
 | `BV_SSH_PRIVATE_KEY` | The SSH private key contents (`IdentityKey`). |
 
 How you set it depends on the secret manager the space's `space.yaml` selects (see
-[Secrets](../../secrets/README.md) for the full backend docs); on a machine that already holds the
+[Secrets](../secrets/README.md) for the full backend docs); on a machine that already holds the
 key, `gb secret create BV_SSH_PRIVATE_KEY --from-file ~/.ssh/<key>` is the quickest route:
 
 - **`local`** — a file in the space's secrets dir (default
@@ -247,18 +247,22 @@ the step launcher's `resources`). Because the resolver ends by falling back to t
 `config.cluster` / `config.zone`, this env-wide default is **enforced for every step** — including
 step types not listed under `config.steps` (see
 [Per-step-type config defaults](README.md#per-step-type-config-defaults-configstepstype)). A `command`
-step with no `zone` of its own thus lands on the environment's partition, while `hfpull`/`hfpush` listed
-under `config.steps` take their per-type partition. For a real-cluster example, the SLURM/BlueVela
-integration fixtures under `test-data/integration/ibm/buildrunner/skypilot/slurm_bluevela/` run on
-BlueVela (reached through its SLURM login nodes) via the `bluevela` environment, whose default partition is `gpu-mid`.
+step with no `zone` of its own thus lands on the environment's partition, while the step types listed
+under `config.steps` (`hfpull`, `hfpush` and `dpk` in the `skypilot-slurm` template) take their
+per-type partition. For a real-cluster example, the SLURM/BlueVela integration fixtures under
+`test-data/integration/ibm/buildrunner/skypilot/slurm_templated/` run on BlueVela (reached through its
+SLURM login nodes) via the templated `skypilot-slurm` environment, whose default partition, rendered
+with BlueVela's parameters, is `gpu-mid`.
 
-> **Those fixtures use the `bluevela` environment from a remote space.** They resolve
-> `space://environments/skypilot/slurm/bluevela` against a remote space (e.g. `gb-test`), not
-> against this repo. This repo also has a copy at
-> `configurations/assets/environments/skypilot/slurm/bluevela/environment.yaml`, which the step
-> build tests under `steps/` use. Both set `cluster: bluevela`, `zone: gpu-mid`, a shared
-> `shared_workdir`, and the `cloud_config` workdir mapping described below, and both authenticate
-> to the SLURM login node with the SSH key held in the space's `BV_SSH_PRIVATE_KEY` secret (see
+> **Those fixtures and the step build tests under `steps/` use the templated `skypilot-slurm`
+> environment.** They resolve `space://home/environments/skypilot-slurm` through this repo's
+> public space (`configurations/spaces/local`), whose `file://$GB_HOME/configurations/assets` base
+> finds it once `make templated-envs` has rendered it from
+> [`configurations/templates/environments/skypilot-slurm/environment.yaml`](../../configurations/templates/environments/skypilot-slurm/environment.yaml)
+> and the developer's parameter file (see [Templated environments](README.md#templated-environments)).
+> Rendered with BlueVela's parameters, it sets `cluster: bluevela`, `zone: gpu-mid`, a shared
+> `shared_workdir`, and the `cloud_config` workdir mapping described below, and authenticates to
+> the SLURM login node with the SSH key held in the space's `BV_SSH_PRIVATE_KEY` secret (see
 > [Secrets in `cluster_ssh_configs`](#secrets-in-cluster_ssh_configs)).
 >
 > BlueVela is IBM-internal. Using the `bluevela` environment needs IBM network access and the
@@ -279,7 +283,7 @@ Layer 2 — under `launcher_config.resources` (wins over a top-level `zone`):
 # build.yaml
 targets:
   my-target:
-    environment_uri: space://environments/skypilot/slurm/bluevela
+    environment_uri: space://home/environments/skypilot-slurm
     steps:
       - step_uri: space://steps/command
         config:
@@ -288,6 +292,19 @@ targets:
               zone: gpu-high        # override the env's gpu-mid partition
               accelerators: "H200:1"  # BlueVela GPU partitions need a GPU request (see below)
               # cluster: bluevela   # only if the environment doesn't already set one
+```
+
+A build meant to run on any site's templated `skypilot-slurm` environment names no partition or
+GPU model: the template renders `variables:` (`GPU_PARTITION`, `CPU_PARTITION`, `GPU_TYPE`) from
+the site's parameter file, and the build references them (see
+[Environment variables](README.md#environment-variables)). A GPU target sets no `zone` (the
+environment's `config.zone` is already `GPU_PARTITION`):
+
+```yaml
+          launcher_config:
+            resources:
+              zone: "{{ environment.variables.CPU_PARTITION }}"     # a CPU-only target
+              # accelerators: "{{ environment.variables.GPU_TYPE }}:1"   # a GPU target instead
 ```
 
 Layer 3 — a plain top-level `zone` in the step `config` (shorter; overridden by any
@@ -301,26 +318,27 @@ Layer 3 — a plain top-level `zone` in the step `config` (shorter; overridden b
               accelerators: "H200:1"  # still needed on a BlueVela GPU partition
 ```
 
-> **BlueVela: CPU-only steps must use the `cpu` partition.** BlueVela rejects a job that requests
-> no GPUs on its GPU partitions (`sbatch: error: This job requests no GPUs, so it cannot run in
-> gpu-mid`). Only the build knows whether a step needs a GPU, so a CPU-only step sets `zone: cpu`
-> and clears the environment's `constraint: h200` (which the `cpu` partition doesn't take), the same
-> override the `bluevela` environment applies to its own `hfpull`/`hfpush` steps:
+> **CPU-only steps belong on the CPU partition.** A site may reject a job that requests no GPUs
+> on its GPU partition (BlueVela does: `sbatch: error: This job requests no GPUs, so it cannot
+> run in gpu-mid`). For step types that never need a GPU, the `skypilot-slurm` template does this
+> itself: its `config.steps` sends `hfpull`, `hfpush` and `dpk` to `CPU_PARTITION`. For any other
+> step, such as `command`, only the build knows whether it needs a GPU, so a CPU-only step sets
+> its zone:
 >
 > ```yaml
 >         config:
->           zone: cpu
->           launcher_config:
->             sbatch_options:
->               constraint: null
+>           zone: "{{ environment.variables.CPU_PARTITION }}"
 > ```
 >
+> Nothing else is needed: the template puts the GPU constraint (`GPU_CONSTRAINT`) on the GPU
+> partition (and an eval partition) in `cloud_config.slurm...partition_configs`, so a job on the
+> CPU partition never gets it. See [`sbatch_options`](#sbatch_options--slurm-sbatch-directives).
+>
 > A step that does use GPUs stays on a GPU partition and requests them with
-> `launcher_config.resources.accelerators` (e.g. `"H200:1"` → `--gres=gpu:H200:1`).
+> `launcher_config.resources.accelerators`
+> (`"{{ environment.variables.GPU_TYPE }}:1"` → e.g. `--gres=gpu:H200:1`).
 > `compute_config.num_gpus_per_node` alone is **not** a GPU request on SLURM, so a step that sets
-> only that is still rejected. The CPU-only BlueVela fixtures (`1step`, `2target`, `filemount`,
-> `dpk-pii`, `dpk-tok-image`) use `zone: cpu`; `custom_code` stays on `gpu-mid` with
-> `accelerators: "H200:1"`.
+> only that is still rejected.
 
 ### Autostop is ignored
 
@@ -382,6 +400,13 @@ override one directive while inheriting the rest:
 1. `sbatch_options` in this `environment.yaml` `config` (env-wide default).
 2. `sbatch_options` on the step launcher (`step.yaml`).
 3. `config.launcher_config.sbatch_options` in the build.yaml step (wins).
+
+gbserver passes the merged result to SkyPilot as a task-level override. SkyPilot merges its own
+`cloud_config.slurm` options global < `cluster_configs.<cluster>` <
+`cluster_configs.<cluster>.partition_configs.<partition>` < task, so a value from any of the three
+layers above beats a per-partition one. To give one partition a directive that the others don't
+get, put it in `partition_configs` and not in `config.sbatch_options`. The `skypilot-slurm`
+template does this with its GPU constraint, so CPU-partition jobs never get it.
 
 Notes:
 
@@ -454,10 +479,11 @@ launch fails with `NotSupportedError`; the `run:` command then executes directly
 > **GPU steps needing runtime CUDA JIT compilation**: a plain `python:slim`/`ubuntu` base with only
 > pip-installed `nvidia-*-cu12` wheels has no `nvcc`/dev toolkit, so anything that JIT-compiles CUDA at
 > runtime (`torch.compile`/Inductor, raw Triton kernels, FlashInfer's JIT sampler) fails with
-> `libcuda.so cannot found!` or `Could not find nvcc`. Build your step's own image `FROM` a CUDA
-> **devel** base (e.g. an NGC `nvcr.io/nvidia/cuda:<ver>-devel-<distro>` tag) directly, matching the
-> CUDA minor version your step's own pinned wheels expect. Two residual gaps that image does NOT
-> solve on its own, split across two different layers:
+> `libcuda.so cannot found!` or `Could not find nvcc`. Build your step's image `FROM` an NGC CUDA
+> **devel** tag directly (e.g.
+> [`steps/train/distill/images/gpu/Dockerfile`](../../steps/train/distill/images/gpu/Dockerfile)/
+> [`README.md`](../../steps/train/distill/images/gpu/README.md), the distillation steps' shared GPU image). That
+> image's own README covers two residual gaps it does NOT solve, split across two different layers:
 > the generated Pyxis GPU sbatch directives (opt-in via
 > `slurm_gpu_sbatch_directives: true` — see
 > [`sbatch_options`](#sbatch_options--slurm-sbatch-directives)) already set
@@ -499,7 +525,7 @@ config:
     # poll_interval_seconds: 30
     # ssh_timeout_seconds: 120
     # known_hosts:                         # pin the login nodes' host keys (see below)
-    #   - "login1.bluevela.rmf.ibm.com ssh-ed25519 AAAA..."
+    #   - "login1.example.org ssh-ed25519 AAAA..."
     # enabled: false                       # turn it off without deleting the block
 ```
 
@@ -592,6 +618,10 @@ Constraints and notes:
   extra mount and the fix is inert.
 - **Bare steps don't need this** — they run on the host and see `shared_workdir` directly. `workdir` is
   only required once a step runs in a container.
+- **Pulled inputs need to be under the mount too.** An `s3://` / `cos://` input defaults to
+  `<shared_workdir>/cos_cache`, so it falls inside `workdir` whenever `shared_workdir` does. An
+  explicit storeload `cache_path` (for hf or COS) that sits outside `workdir` is invisible to a
+  containerized step.
 - **Side effect:** SkyPilot relocates its cluster home to `<workdir>/.sky_clusters/<cluster>`. This is
   benign and does not collide with gbserver's `<shared_workdir>/builds/...` run tree.
 - This mirrors LSF's `cloud_config.lsf.cluster_configs.<cluster>.workdir`, but LSF does **not** require
@@ -635,7 +665,7 @@ The launcher maps it to `sky.Task.num_nodes`, from which the provisioner derives
 SkyPilot SLURM executor (`sky/skylet/executor/slurm.py`) runs one task per node
 (`--ntasks-per-node=1`, `--kill-on-bad-exit`) while re-asserting `SKYPILOT_NODE_RANK` and
 `SKYPILOT_NODE_IPS` on each node at run time — the rank/rendezvous inputs torchrun-based steps
-(e.g. the distill `gold` step) consume for `--node_rank`/`--nnodes`. No PMIx or hostfile plumbing is
+(e.g. the `logit-distill` step) consume for `--node_rank`/`--nnodes`. No PMIx or hostfile plumbing is
 needed; `MASTER_ADDR`/`MASTER_PORT` come from the step's own launcher script.
 
 No device mounts are needed for NCCL on this cluster: enroot's own device hook carries `/dev` into

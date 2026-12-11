@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 Types for events.
@@ -258,7 +246,7 @@ class CreatedArtifactEventPayload(EventPayload):
     """Payload for created a new aritfact event."""
 
     # Required initializations
-    # uri = lh://lake-staging.cloud/granite_dot_build.public/tables/digit_input data URI
+    # uri = the data URI of the input artifact
     uri: Optional[str] = None
     # Defaulting initializations
     binding_id: Optional[str] = ""
@@ -270,7 +258,7 @@ class ArtifactPushedEventPayload(EventPayload):
     """Payload for when a newly created aritfact gets pushed."""
 
     # Required initializations
-    # uri = lh://lake-staging.cloud/granite_dot_build.public/tables/digit_input data URI
+    # uri = the data URI of the input artifact
     uri: Optional[str] = None
     binding_id: str = ""
     type: Optional[ArtifactType] = ArtifactType.UNDEFINED

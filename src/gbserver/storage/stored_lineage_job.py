@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Storage model for one job execution.
 
@@ -60,7 +48,7 @@ module touches ``gb_targets``.
 ``tags`` is a promoted column, stored as the comma-joined sorted set the
 ``gb_builds`` and ``gb_artifacts`` tables already use for theirs. The same tags
 also ride on each of the job's index rows under ``attributes.job.tags`` (see
-:mod:`gbserver.storage.lineage_row_storage`); they are duplicated on purpose,
+:mod:`gbserver.storage.lineage_index_storage`); they are duplicated on purpose,
 because the two tables answer different questions -- the rows' copy labels an
 edge, this one is what a tag *search* filters on, and ``POST /lineage/search``
 has no index row in hand when it runs. There is no authorization logic anywhere
@@ -89,7 +77,7 @@ class StoredLineageJob(BaseStoredItem):
             authorization on the read paths that consume it: a job that loses it
             fails closed.
         space_name: space the job ran in, when the source has that notion; ``""``
-            otherwise (Lakehouse has no such concept).
+            otherwise (imported records have no such concept).
         owner: username the execution is attributed to, or ``""`` when unknown.
         status: job status as the source reported it.
         started_at: start timestamp in the source's own string form; see the module

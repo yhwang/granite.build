@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for POST /builds/ and POST /builds/validate identity binding.
 
@@ -71,6 +59,7 @@ from gbserver.api.utils import (
 from gbserver.api.utils import (
     confirm_existing_item_write_access as _real_confirm_existing_item_write_access,
 )
+from gbserver.storage.storage import Like
 from gbserver.storage.stored_build import StoredBuild
 from gbserver.storage.stored_space import StoredSpace
 from gbserver.types.status import Status
@@ -821,3 +810,68 @@ def test_list_build_tags_excludes_other_spaces_for_non_admin():
         _set_alice_access(manager)
         tags = list_build_tags(_fake_request(ALICE, f"{ALICE}@example.com"))
     assert tags == ["alpha"]
+
+
+def test_validate_build_rejects_db_space_uri():
+    """db:// names a registered space's snapshot; only space_name (membership
+    checked) may reach it."""
+    with (
+        _patched_storage(),
+        patch("gbserver.api.utils.is_super_admin", return_value=False),
+        _NO_OP_VALIDATION,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            validate_build(
+                _fake_request(ATTACKER, f"{ATTACKER}@example.com"),
+                _validate_req(ATTACKER, space_uri="db://spaces/private-team"),
+            )
+        assert exc.value.status_code == 400
+
+
+def _recording_storage(seen: list):
+    storage = SimpleNamespace(
+        get_by_where=lambda where=None, query_control=None: seen.append(where) or [],
+        count=lambda where=None: seen.append(where) or 0,
+    )
+    return patch.object(
+        builds_module,
+        "get_admin_storage",
+        return_value=SimpleNamespace(build_storage=storage),
+    )
+
+
+def test_list_and_count_builds_turn_a_name_wildcard_into_like():
+    """Both endpoints get the same Like() filter on name, so the paginated list
+    and its total come from one WHERE clause."""
+    seen: list = []
+    with (
+        _recording_storage(seen),
+        patch("gbserver.api.utils.is_super_admin", return_value=True),
+    ):
+        req = _fake_request("admin_x", "admin_x@example.com")
+        list_builds(req, name="*sft*")
+        count_builds(req, name="*sft*")
+    assert [w["name"] for w in seen] == [Like("%sft%"), Like("%sft%")]
+
+
+def test_name_without_wildcard_stays_exact():
+    seen: list = []
+    with (
+        _recording_storage(seen),
+        patch("gbserver.api.utils.is_super_admin", return_value=True),
+    ):
+        req = _fake_request("admin_x", "admin_x@example.com")
+        list_builds(req, name="granite-sft")
+        count_builds(req, name="a\\*b")  # an escaped star: exact match on "a*b"
+        list_builds(req)
+    assert [w.get("name") for w in seen] == ["granite-sft", "a*b", None]
+
+
+def test_name_with_control_characters_is_a_400():
+    with (
+        _recording_storage([]),
+        patch("gbserver.api.utils.is_super_admin", return_value=True),
+        pytest.raises(HTTPException) as exc,
+    ):
+        list_builds(_fake_request("admin_x", "admin_x@example.com"), name="a\x00b")
+    assert exc.value.status_code == 400

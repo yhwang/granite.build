@@ -17,6 +17,7 @@ AWS and IBM BlueVela SLURM. The framework it follows is described in
 
 ```
 step-template.yaml          the step: config defaults, render-time validation, launcher blocks
+macros/validate.j2          the validate macro; setup: and run: both gb-include it
 Makefile                    STEP_NAME, REGISTRY, IMAGE_VERSION; includes steps/common.mk
 Dockerfile                  the image: CUDA base, pinned Open-Instruct, clearml, src/
 .gbignore                   files gbserver ships without Jinja-rendering (docs, src/)
@@ -38,14 +39,14 @@ test/                       unit tests at the root; one dir per cluster build te
   test_openinstruct_sft_setup_sh.py
   test_skypilot_train_openinstruct_sft_render.py
   aws/test_skypilot_aws_train_openinstruct_sft.py                   real EC2 (A10G:1)
-  slurm-bluevela/test_skypilot_slurm_bluevela_train_openinstruct_sft.py  real BlueVela (H200:1)
+  slurm-templated/test_skypilot_slurm_templated_train_openinstruct_sft.py  real BlueVela (H200:1)
 test-data/
   build.yaml                exemplar build a user copies (pasted into USAGE.md)
   parameters.yaml           parameters for the exemplar
   aws/build.yaml            aws build test fixture
   aws/buildtest.yaml        aws build test expectations
-  slurm-bluevela/build.yaml       BlueVela build test fixture
-  slurm-bluevela/buildtest.yaml   BlueVela build test expectations
+  slurm-templated/build.yaml       BlueVela build test fixture
+  slurm-templated/buildtest.yaml   BlueVela build test expectations
 USAGE.md                    user doc; published as the released step's README.md
 README.md                   this file; not published
 ```
@@ -61,9 +62,14 @@ script checks. The launcher prepends the inline `hf download` (aws) to `setup:`,
 a script there runs only after the node is up and the model is downloaded. A
 `raise_error` fails the strict launcher fill at step creation instead, before
 provisioning. The guard script keeps only what is knowable on the node: the staged
-paths. Both `setup:` and `run:` call the guard and repeat the `validate` macro,
-because a warm-cluster re-run renders `run:` without `setup:`. A render test pins
-the two macro copies identical.
+paths. Both `setup:` and `run:` call the guard and validate, because a warm-cluster
+re-run renders `run:` without `setup:`. The macros are written once and pulled into
+both blocks by `gb-include` lines, which `make space` and `make publish-step` expand
+(see [steps/README.md](../../../README.md#sharing-jinja-between-templates-gb-include)):
+`validate` is in `macros/validate.j2`; the `args` checks (`validate_args`) and the
+`args` argv (`render_args`) are in `steps/train/shared/trainer_args.j2`, shared with
+hf-peft-sft; `q()` is in `steps/train/shared/q.j2`, shared with hf-peft-sft and
+fms-hf-tuning (a `null` value renders as empty).
 
 `.gbignore` lists `src/**` because gbserver runs a strict Jinja pass over the merged
 step directory, and `openinstruct_sft_guard.sh` contains literal `{{` and `{%` (its
@@ -256,7 +262,7 @@ The unit tests at `test/`'s root need no cluster or image. They stub `accelerate
 | `test_finetune_flags_in_image.py` | run in the image (it skips without `/opt/open-instruct`; see its docstring for the `podman run` line): no `finetune.py` flag is a prefix of a step-owned one, every step-owned flag still exists, and the real `HfArgumentParser` built with the patched arguments refuses `--learning_rat` and parses `--learning_rate`. Run it after building the image and after any Open-Instruct pin bump |
 | `test_finetune_local_model_patch.py` | the build-time pre-fetch patch applies once, refuses an upstream change, refuses a second apply |
 | `test_finetune_no_abbrev_patch.py` | the build-time `allow_abbrev` patch, run on a stand-in of upstream's `__main__`: an abbreviation is expanded before the patch and refused after it, full flags still parse; it refuses an upstream change and a second apply |
-| `test_skypilot_train_openinstruct_sft_render.py` | the template rendered with gbserver's strict renderer: identity and I/O schema, the shared monitor and its `Step:` rule (a real `finetune.py` progress line through gbserver's log parser gives the whole line as the message), no GPU request, identical macro copies, the `docker:` prefix (including `.sqsh`), valid bash, every `raise_error` (data source, mixer and splits shape, `output`, `num_nodes` on `compute_config` and `launcher_config` with `1.0` and strings `int()` reads as 1 accepted, no GPU request, `deepspeed_config`, `clearml_enabled`, step-owned flags and their `no_*` forms, any other `no_*` key, abbreviations of step-owned flags, non-bare keys, map and empty-list `args`), flags sharing a step-owned stem still pass, and the guard and run argv (defaults, bound dataset, splits, `args` rendering, ClearML mode, output path) |
+| `test_skypilot_train_openinstruct_sft_render.py` | the template rendered with gbserver's strict renderer: identity and I/O schema, the shared monitor and its `Step:` rule (a real `finetune.py` progress line through gbserver's log parser gives the whole line as the message), no GPU request, both blocks pull in the shared macros, the `single_node` declaration (gbserver refuses 2 nodes; the template leaves `num_nodes` to it), the `docker:` prefix (including `.sqsh`), valid bash, every `raise_error` (data source, mixer and splits shape, `output`, no GPU request, `deepspeed_config`, `clearml_enabled`, step-owned flags and their `no_*` forms, any other `no_*` key, abbreviations of step-owned flags, non-bare keys, map and empty-list `args`), flags sharing a step-owned stem still pass, and the guard and run argv (defaults, bound dataset, splits, `args` rendering, ClearML mode, output path) |
 | `test_openinstruct_sft_guard_sh.py` | staged-path checks: empty or unrendered `base_model`, missing dir, no `config.json`, missing dataset, unknown option; valid paths pass silently |
 | `test_openinstruct_sft_setup_sh.py` | the image check: passes on a good image, fails without `finetune.py` or when the training stack does not import |
 | `test_openinstruct_sft_run_sh.py` | the `accelerate launch` argv and cwd, step-owned flags before build args, no-DeepSpeed, GPU count (SkyPilot, `nvidia-smi` fallback, none), ClearML off/on/auto and default names with `WANDB_MODE=disabled`, the staging swap and re-run, refusing a non-model `output_path` or one overlapping `base_model` (same, inside, containing, via a symlink, or at the staging dir), no marker without a model, and the markers last and absolute |
@@ -269,15 +275,15 @@ credentials or the BlueVela key present they provision real clusters:
 ```bash
 cd steps/train/openinstruct-sft/skypilot
 env -u AWS_PROFILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
-  GB_ENVIRONMENT=STANDALONE pytest test -m "not extended"
+  pytest test -m "not extended"
 ```
 
 The two build tests are marked `extended` and train three steps on a real GPU. Both
 need the image published first.
 
-| | aws | slurm-bluevela |
+| | aws | slurm-templated |
 |---|---|---|
-| environment | `skypilot/aws` | `skypilot/slurm/bluevela` |
+| environment | `skypilot/aws` | `home/environments/skypilot-slurm` |
 | image | quay.io ref, pulled at launch | registry ref, cached as a shared `.sqsh` (`slurm_image_cache`) |
 | GPU | `A10G:1` | `H200:1` (the environment pins `h200`), `memory: "64"` |
 | data | `dataset_mixer_list` (HF id) | bound `dataset` input |
@@ -296,24 +302,24 @@ generated space's secrets, per `docs/environments/skypilot-aws.md`.
 ```bash
 export AWS_PROFILE=gb-skypilot
 make -C steps/train/openinstruct-sft/skypilot space
-cd steps/train/openinstruct-sft/skypilot && GB_ENVIRONMENT=STANDALONE PYTHONPATH=src \
+cd steps/train/openinstruct-sft/skypilot && PYTHONPATH=src \
   python -m pytest -s test/aws -k test_runner    # with the repo .venv active
 ```
 
 `make test` would also rebuild the image (needs >60 GB free); the direct pytest call
 reuses the published image.
 
-### slurm-bluevela
+### slurm-templated
 
 Marked `ibm`. Skips unless the BlueVela key for the `granitebuild` functional ID is
-at `~/.ssh/ibm-bluevela.key`, and skips in SPS CI. A cold image cache adds an
+at `~/.ssh/ibm-bluevela.key`, and skips in CI. A cold image cache adds an
 import job before the GPU job (about 10 minutes, plus CPU-partition queueing; see
 [BlueVela image cache](#bluevela-image-cache)).
 
 ```bash
 make -C steps/train/openinstruct-sft/skypilot space
-cd steps/train/openinstruct-sft/skypilot && GB_ENVIRONMENT=STANDALONE PYTHONPATH=src \
-  python -m pytest -s test/slurm-bluevela -k test_runner    # with the repo .venv active
+cd steps/train/openinstruct-sft/skypilot && PYTHONPATH=src \
+  python -m pytest -s test/slurm-templated -k test_runner    # with the repo .venv active
 ```
 
 `make test` would also rebuild the image (needs >60 GB free); the direct pytest call
@@ -332,7 +338,7 @@ reuses the published image.
   `PUBLISH_REQUIRE_IMAGE=false`.
 - **Legacy recipe compatibility (#569).** The 8 `recipes/granite4-350m/{lsf,aws}/sft*`
   builds use the hand-authored `space://steps/openinstruct-sft` (the
-  `skypilot/lsf/ibm-bluevela` and `skypilot/aws` assets, unchanged here). They
+  `home/environments/skypilot-lsf` and `skypilot/aws` assets, unchanged here). They
   depend on:
   - fork-only `finetune.py` flags: `--tokenized_data` (pre-tokenized data),
     `--padfree`, `--reduce_loss`, `--hf_dir`, `--chat_template <file>`;

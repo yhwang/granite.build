@@ -1,29 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+
 import sys
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 from gbcli.services.service_admin import server_log
 from gbcli.services.service_artifact import (
-    ArtifactCopyResult,
     artifact_archive,
-    artifact_copy,
     artifact_list,
-    check_artifact_existence,
-    check_fileset_lh,
-    download_fileset_lh,
     download_hf_artifact,
-    download_model_lh,
-    download_table_lh,
     get_artifact,
     get_artifact_uri,
-    get_dataset_lh,
-    get_model_lh,
-    get_table_lh,
-    register_artifact_gbserver,
     register_artifact_gbserver_hf,
     save_origin,
     update_artifact,
     upload_to_hf,
-    upload_to_lh,
     validate_origins,
 )
 from gbcli.services.service_auth import (
@@ -31,11 +21,7 @@ from gbcli.services.service_auth import (
     gh_login,
     gh_token,
     gh_token_verify,
-    ibmid_login,
-    lakehouse_token_for_space,
-    lh_artifact_token,
-    lh_user_token,
-    rits_user_api_key,
+    sso_login,
 )
 from gbcli.services.service_build import (
     build_cancel,
@@ -59,12 +45,6 @@ from gbcli.services.service_cleanup import (
     remove_credentials,
     remove_local_cache,
     remove_user_fork_from_default,
-)
-from gbcli.services.service_model import (
-    get_rits_models,
-    lookup_model_url,
-    model_chat,
-    prompt_model,
 )
 from gbcli.services.service_secret import (
     create_secret,
@@ -91,7 +71,6 @@ from gbcli.utils.gbconstants import (
 )
 from gbcli.utils.gbcredentials import GBCredentials
 from gbcli.utils.gh_auth import get_user
-from gbcommon.types.gbenvconfig import is_standalone
 
 
 class GBClient:
@@ -181,82 +160,25 @@ class GBClient:
 
         def push(
             self,
-            lh_token: str,
             from_local: str,
             type: str,
             label: str,
             artifact_name: str,
-            size: str,
-            variant: str,
-            model_type: str,
-            version: str,
-            space: Optional[str],
-            table: Optional[str],
-            namespace: Optional[str],
-            store: str = "lh",
             hf_token: Optional[str] = None,
             hf_organization: Optional[str] = None,
             resource_group_id: Optional[str] = None,
             private: bool = False,
             callback=None,
         ):
-            if store == "hf":
-                return upload_to_hf(
-                    hf_token=hf_token,
-                    path_name=from_local,
-                    artifact_name=artifact_name,
-                    type=type,
-                    hf_organization=hf_organization,
-                    resource_group_id=resource_group_id,
-                    private=private,
-                    callback=callback,
-                )
-            else:
-                if type in ["model", "fileset"]:
-                    table = None
-                elif type == "table":
-                    label = None
-
-                return upload_to_lh(
-                    self.github_token,
-                    lh_token=lh_token,
-                    path_name=from_local,
-                    type=type,
-                    label=label,
-                    artifact_name=artifact_name,
-                    size=size,
-                    variant=variant,
-                    model_type=model_type,
-                    version=version,
-                    space=space,
-                    table_name=table,
-                    namespace=namespace,
-                    callback=callback,
-                )
-
-        def check_existence(
-            self,
-            lh_token: str,
-            type: str,
-            space: Optional[str] = None,
-            namespace: Optional[str] = None,
-            table: Optional[str] = None,
-            dataset: Optional[str] = None,
-            label: Optional[str] = None,
-            revision: Optional[str] = None,
-            version: Optional[str] = None,
-        ):
-            return check_artifact_existence(
-                self.github_token,
-                lh_token,
-                type,
-                space,
-                namespace,
-                table,
-                dataset,
-                label,
-                revision,
-                version,
+            return upload_to_hf(
+                hf_token=hf_token,
+                path_name=from_local,
+                artifact_name=artifact_name,
+                type=type,
+                hf_organization=hf_organization,
+                resource_group_id=resource_group_id,
+                private=private,
+                callback=callback,
             )
 
         def register_artifact(
@@ -269,57 +191,26 @@ class GBClient:
             type: str,
             label: str = None,
             revision: str = None,
-            version: str = None,
-            space: Optional[str] = None,
-            namespace: Optional[str] = None,
-            table: Optional[str] = None,
-            dataset_name: Optional[str] = None,
-            lh_env: Optional[str] = None,
             origin_uris: Optional[list[str]] = None,
             certified_no_restrictions: bool = False,
             hf_organization: Optional[str] = None,
             resource_group_id: Optional[str] = None,
-            store: str = "lh",
             callback=None,
         ):
-            return (
-                register_artifact_gbserver(
-                    self.github_token,
-                    artifact_name=artifact_name,
-                    type=type,
-                    label=label,
-                    revision=revision,
-                    version=version,
-                    space=space,
-                    namespace=namespace,
-                    table=table,
-                    dataset_name=dataset_name,
-                    description=description,
-                    checksum=checksum,
-                    tags=tags,
-                    status=status,
-                    lh_env=lh_env,
-                    origin_uris=origin_uris,
-                    certified_no_restrictions=certified_no_restrictions,
-                    callback=callback,
-                )
-                if store == "lh"
-                else register_artifact_gbserver_hf(
-                    self.github_token,
-                    artifact_name=artifact_name,
-                    type=type,
-                    label=label,
-                    description=description,
-                    checksum=checksum,
-                    tags=tags,
-                    status=status,
-                    revision=revision,
-                    env=lh_env,
-                    origin_uris=origin_uris,
-                    certified_no_restrictions=certified_no_restrictions,
-                    hf_organization=hf_organization,
-                    resource_group_id=resource_group_id,
-                )
+            return register_artifact_gbserver_hf(
+                self.github_token,
+                artifact_name=artifact_name,
+                type=type,
+                label=label,
+                description=description,
+                checksum=checksum,
+                tags=tags,
+                status=status,
+                revision=revision,
+                origin_uris=origin_uris,
+                certified_no_restrictions=certified_no_restrictions,
+                hf_organization=hf_organization,
+                resource_group_id=resource_group_id,
             )
 
         def artifact_list(
@@ -351,149 +242,14 @@ class GBClient:
                 callback=callback,
             )
 
-        def existing_checksum_artifacts(self, space: str, checksum: str):
-            results = artifact_list(
-                self.github_token,
-                list_all=True,
-                show_pending=True,
-                space=space,
-                checksum=checksum,
-            )
-            if results:
-                a = results[0]
-                a["user_is_owner"] = get_user(self.github_token).login == a["username"]
-                return a
-            else:
-                return None
-
         def fetch_artifact(self, artifact_id: str, callback=None):
             return get_artifact(self.github_token, artifact_id, callback=callback)
 
         def fetch_artifact_uri(self, artifact_uri: str, callback=None):
             return get_artifact_uri(self.github_token, artifact_uri, callback=callback)
 
-        def get_dataset(
-            self,
-            lh_token: str,
-            dataset_name: str,
-            namespace: str,
-            space: str,
-            callback=None,
-        ):
-            return get_dataset_lh(
-                self.github_token,
-                lh_token,
-                dataset_name,
-                namespace,
-                space,
-                callback=callback,
-            )
-
-        def download_table(
-            self,
-            lh_token: str,
-            namespace: str,
-            table_name: str,
-            directory: str,
-            format: str,
-            space: Optional[str],
-            callback=None,
-        ):
-            return download_table_lh(
-                self.github_token,
-                lh_token,
-                namespace,
-                table_name,
-                directory,
-                format,
-                space,
-                callback,
-            )
-
-        def get_table(
-            self,
-            lh_token: str,
-            namespace: str,
-            table_name: str,
-            space: Optional[str],
-            callback=None,
-        ):
-            return get_table_lh(
-                self.github_token, lh_token, namespace, table_name, space, callback
-            )
-
-        def download_model(
-            self,
-            lh_token: str,
-            namespace: str,
-            table_name: str,
-            model_label: str,
-            revision: str,
-            directory: str,
-            space: Optional[str],
-            callback=None,
-        ):
-            return download_model_lh(
-                self.github_token,
-                lh_token,
-                namespace,
-                table_name,
-                model_label,
-                revision,
-                directory,
-                space,
-                callback,
-            )
-
         def save_origin(self, file_path, artifact):
             return save_origin(file_path, artifact)
-
-        def save_origin(self, file_path, artifact):
-            return save_origin(file_path, artifact)
-
-        def check_fileset(
-            self,
-            lh_token: str,
-            namespace: str,
-            fileset_name: str,
-            table_name: str,
-            version: str,
-            space: Optional[str],
-            callback=None,
-        ):
-            return check_fileset_lh(
-                self.github_token,
-                lh_token,
-                namespace,
-                fileset_name,
-                table_name,
-                version,
-                space,
-                callback,
-            )
-
-        def download_fileset(
-            self,
-            lh_token: str,
-            namespace: str,
-            table_name: str,
-            label: str,
-            version: str,
-            directory: str,
-            space: Optional[str],
-            callback=None,
-        ):
-            return download_fileset_lh(
-                self.github_token,
-                lh_token,
-                namespace,
-                table_name,
-                label,
-                version,
-                directory,
-                space,
-                callback,
-            )
 
         def download_hf_artifact(
             self,
@@ -513,50 +269,8 @@ class GBClient:
                 callback,
             )
 
-        def get_model(
-            self,
-            lh_token: str,
-            namespace: str,
-            table_name: str,
-            model_label: str,
-            revision: str,
-            space: Optional[str] = None,
-            callback=None,
-        ):
-            return get_model_lh(
-                self.github_token,
-                lh_token,
-                namespace,
-                table_name,
-                model_label,
-                revision,
-                space,
-                callback,
-            )
-
         def archive_artifact(self, artifact_id: str, archive: bool, callback=None):
             return artifact_archive(self.github_token, artifact_id, archive, callback)
-
-        def artifact_copy(
-            self,
-            lh_token: str,
-            source_namespace: str,
-            source_table: str,
-            space_to: str,
-            artifact_name: str,
-            revision: str,
-            callback=None,
-        ) -> ArtifactCopyResult:
-            return artifact_copy(
-                self.github_token,
-                lh_token,
-                source_namespace,
-                source_table,
-                space_to,
-                artifact_name,
-                revision,
-                callback,
-            )
 
         def update_artifact(
             self,
@@ -595,22 +309,6 @@ class GBClient:
             gh_access_token = token_obj.access_token[0]
             return gh_login(gh_access_token)
 
-        def lakehouse_token_for_space(
-            github_token: str, space: str = None, callback=None
-        ) -> str:
-            return lakehouse_token_for_space(
-                github_token, space=space, callback=callback
-            )
-
-        def lakehouse_token(github_token: str, callback=None) -> str:
-            return lh_artifact_token(github_token, callback=callback)
-
-        def lakehouse_user_token(github_token: str, callback=None) -> str:
-            return lh_user_token(github_token, callback=callback)
-
-        def rits_user_api_key(self):
-            return rits_user_api_key()
-
         def hf_token(self) -> str:
             import os
 
@@ -619,8 +317,15 @@ class GBClient:
         def login_gbserver(self, api_user: str, api_key: str):
             return gbserver_login(api_user, api_key)
 
-        def login_ibmid(self, open_browser=None):
-            return ibmid_login(open_browser=open_browser)
+        def login_sso(
+            self, open_browser=None, remote=False, read_code=None, redirect_port=None
+        ):
+            return sso_login(
+                open_browser=open_browser,
+                remote=remote,
+                read_code=read_code,
+                redirect_port=redirect_port,
+            )
 
     class Build:
         def __init__(self, github_token: str):
@@ -656,7 +361,7 @@ class GBClient:
             space: Optional[str] = None,
             params: Optional[List[str]] = [],
             skip_validation=False,
-            parameters_path: Optional[str] = None,
+            parameters_path: Optional[Sequence[str]] = None,
             targets: Optional[tuple[str, ...]] = (),
             description: str = "",
             tags: list[str] = [],
@@ -804,7 +509,7 @@ class GBClient:
             id_format: Optional[str] = None,
             space: Optional[str] = None,
             params: Optional[List[str]] = None,
-            parameters_path: Optional[str] = None,
+            parameters_path: Optional[Sequence[str]] = None,
             callback=None,
         ) -> List[Any]:
             return build_describe(
@@ -862,7 +567,7 @@ class GBClient:
             filename: Optional[str] = "",
             space: Optional[str] = None,
             params: Optional[List[str]] = [],
-            parameters_path: Optional[str] = None,
+            parameters_path: Optional[Sequence[str]] = None,
             targets: Optional[tuple[str, ...]] = (),
             callback=None,
             validation_type: str = "static",
@@ -933,55 +638,6 @@ class GBClient:
 
         def remove_default_fork(self, callback=None):
             return remove_user_fork_from_default(self.github_token, callback)
-
-    class Model:
-        def __init__(self, github_token: str):
-            self.github_token = github_token
-
-        def lookup_model(self, rits_api_key: str, model_url: str, callback=None):
-            return lookup_model_url(rits_api_key, model_url, callback)
-
-        def get_rits_models(self, rits_api_key: str, callback=None):
-            return get_rits_models(rits_api_key, callback)
-
-        def prompt_model(
-            self,
-            rits_api_key: str,
-            prompt: str,
-            url: str,
-            model_id: str,
-            temp: float,
-            max: int,
-            top_p: float,
-            callback=None,
-        ):
-            return prompt_model(
-                rits_api_key, prompt, url, model_id, temp, max, top_p, callback
-            )
-
-        def model_chat(
-            self,
-            rits_api_key: str,
-            url: str,
-            model_id: str,
-            messages: List[Any],
-            temp: float,
-            max: int,
-            top_p: float,
-            chat_template: Optional[Any] = None,
-            callback=None,
-        ):
-            return model_chat(
-                rits_api_key,
-                url,
-                model_id,
-                messages,
-                temp,
-                max,
-                top_p,
-                chat_template,
-                callback,
-            )
 
     class Space:
         def __init__(self, github_token: str):

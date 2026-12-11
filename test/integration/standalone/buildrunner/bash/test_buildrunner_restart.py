@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Build continuation with target reuse, in the local Bash environment.
 
@@ -59,7 +47,7 @@ from gbserver.types.status import Status
 from gbserver.utils.logger import get_logger
 
 # These run the Bash environment in-process, which refuses to start outside
-# STANDALONE; the test suite runs as GB_ENVIRONMENT=DEV.
+# STANDALONE; the test suite may run as a shared server.
 pytestmark = [
     pytest.mark.standalone,
     pytest.mark.usefixtures("allow_bash_environment"),

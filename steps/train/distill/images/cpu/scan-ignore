@@ -1,0 +1,8 @@
+# Vulnerabilities `make scan-image-cpu` / `publish-image-cpu` accept on purpose.
+#
+# Same format and rules as images/gpu/scan-ignore: one advisory id per line, `#` starts a
+# comment, every entry names the issue that removes it and an expiry date. No `pkg:` scope
+# field: trivy reads this file in its plain format and would ignore it (see images/gpu).
+
+# No accepted advisories at present: the wandb-core entries went with the raise to
+# wandb 0.31.2 (#752).

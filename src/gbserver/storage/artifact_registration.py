@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 from datetime import datetime
 from enum import StrEnum, auto
 from typing import Optional, Self
@@ -12,7 +14,7 @@ from gbserver.utils.utils import get_utc_time
 class ArtifactRegistrationStatus(StrEnum):
     """Status of the artifact"""
 
-    PENDING = auto()  # still being pushed or lhpush failed
+    PENDING = auto()  # still being pushed or the push failed
     SUCCESS = auto()  # artifact push completed successfully
     FAILED = auto()  # build failed before artifact could be pushed
     CANCELLED = auto()  # build was cancelled before artifact could be pushed

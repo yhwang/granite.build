@@ -46,7 +46,6 @@ These packages are installed with a bare pip install (no extras).
 | toml             | 0.10.2       | MIT                        | Yes         |       |
 | tqdm             | 4.67.3       | MPL-2.0 AND MIT            | Yes         | Weak copyleft; also MIT; consumers may elect MIT |
 | uvicorn          | 0.44.0       | BSD-3-Clause               | Yes         |       |
-| xxhash           | 3.6.0        | BSD                        | Yes         |       |
 
 (*) pip show reports blank or UNKNOWN for the License field; license confirmed via
 Classifier: License :: OSI Approved :: BSD License in dist-info metadata.
@@ -67,19 +66,17 @@ Classifier: License :: OSI Approved :: BSD License in dist-info metadata.
 | skypilot     | skypilot            | >=0.11.2  | Apache 2.0                  | Yes         |       |
 | standalone   | nats-py             | 2.14.0    | Apache-2.0                  | Yes         |       |
 
-### Not Fully Audited (Require IBM Artifactory)
+### Not Fully Audited (IBM-specific packages)
 
 | Extra       | Package                 | Known License | Notes |
 |-------------|-------------------------|---------------|-------|
 | ibmcloud    | ibm_cloud_sdk_core      | Apache-2.0    | Via PyPI metadata |
 | ibmcloud    | ibm_secrets_manager_sdk | Apache-2.0    | Via PyPI metadata |
-| lakehouse   | dmf-lib==1.10.2         | IBM Internal  | Not on public PyPI; requires IBM Artifactory |
-| lakehouse   | daft                    | Apache-2.0    | Renamed from getdaft (deprecated stub with no declared license) |
-| lakehouse   | aspera==v1.1.6          | IBM Internal  | Not on public PyPI; differs from public aspera 0.10.5 (BUSL-1.1) |
+| ibm        | daft                    | Apache-2.0    | Renamed from getdaft (deprecated stub with no declared license) |
 
 ## Changes Made in This Audit
 
-1. **getdaft replaced with daft** in [lakehouse] and [all] extras (pyproject.toml):
+1. **getdaft replaced with daft** in the ibm and all extras (pyproject.toml):
    - getdaft is a deprecated PyPI stub with no declared license that redirects to daft
    - daft (Apache-2.0) is the correct, actively maintained package
 
@@ -99,8 +96,39 @@ compatible with the project Apache 2.0 license.
 - **tqdm** (MPL-2.0 AND MIT): MPL-2.0 is weak copyleft (file-level); also offered under MIT.
 - **psycopg[binary]** ([postgres] extra, LGPL-3.0): Compatible as unmodified library dep; not in core install.
 - **asyncssh** ([ssh] extra, EPL-2.0 OR GPL-2.0-or-later): EPL-2.0 is ASF Category B. Users may elect EPL-2.0. Not in core or standalone path.
-- **IBM-only extras** (dmf-lib, aspera==v1.1.6, ibm_cloud_sdk_core, ibm_secrets_manager_sdk): Require IBM Artifactory; not for OSS use. Note: aspera==v1.1.6 is IBM-internal, distinct from public aspera 0.10.5 (BUSL-1.1).
+- **IBM-only extras** (ibm_cloud_sdk_core, ibm_secrets_manager_sdk): IBM-specific packages, not for OSS use. (dmf-lib and aspera were dropped with the Lakehouse removal.)
 - **getdaft replaced with daft**: getdaft was a deprecated stub with no declared license; daft is Apache-2.0.
+
+## JavaScript Dependencies (NOTICE review, 2026-11-12)
+
+Two JavaScript frontends ship as built bundles:
+
+- `frontend/` (yarn, `frontend/yarn.lock`): a Next.js static export, copied into
+  `src/gbserver/static/ui/` and shipped with gbserver.
+- `autotunex/src/ux/` (npm, `autotunex/src/ux/package-lock.json`): a SvelteKit app,
+  built into the AutoTuneX image.
+
+**NOTICE:** No JavaScript dependency ships a NOTICE file. Every package installed from
+both lockfiles was checked, so NOTICE has no JavaScript entries. Apache License
+Section 4(d) only requires carrying a dependency's own NOTICE file, and none exists.
+
+Runtime dependencies with licenses worth knowing about. This list leaves out MIT, ISC,
+BSD, Apache-2.0, 0BSD and Unlicense.
+
+| Package | Version | License | Where | Notes |
+|---|---|---|---|---|
+| elkjs | 0.11.1 | EPL-2.0 | `frontend/` | Bundled (lineage graph layout). EPL-2.0 requires telling recipients where to get the source. |
+| jszip | 3.10.1 | MIT OR GPL-3.0-or-later | `frontend/` | Used under MIT. |
+| dompurify | 3.4.7 (`frontend/`); 3.2.7, 3.4.13 (`autotunex/src/ux/`) | MPL-2.0 OR Apache-2.0 | both | Used under Apache-2.0. |
+| @ibm/plex, @ibm/plex-* fonts | 6.4.1, 1.1.0 | OFL-1.1 | both | Pulled in by Carbon. No font files are in the `frontend/` export; `autotunex/src/ux/` not verified. |
+| combine-errors | 3.0.3 | MIT (per its README; no `license` field) | `autotunex/src/ux/` | Only reached through `tus-js-client`, which the app does not import. |
+| sharp/libvips, caniuse-lite | | LGPL-3.0-or-later, CC-BY-4.0 | `frontend/` | Dependencies of `next` used at build time or server-side; not in the static export. |
+
+**Open gap:** the minified bundles keep no license text. The `frontend/` export has no
+license comments and no LICENSE file. MIT/BSD/ISC/Apache-2.0 require the copyright and
+license text to go with redistributed copies, and EPL-2.0 also requires a source pointer.
+The plan is a third-party licenses file generated at build time and shipped next to each
+bundle, together with the automated license check (#672, section C).
 
 ## License Compatibility Reference
 
@@ -119,5 +147,5 @@ compatible with the project Apache 2.0 license.
 
 ## Source File License Notes
 
-- src/gbserver/utils/logger.py contains # (C) Copyright IBM Corp. 2024. followed by Apache 2.0 text. Valid Apache 2.0 header; not proprietary.
+- Project source files carry the one-line `SPDX-License-Identifier: Apache-2.0` header; the "Granite.Build Authors" copyright statement lives in `NOTICE` (convention and check: "License headers" in CONTRIBUTING.md). Files ported from third-party projects keep their upstream notices.
 - No source files contain proprietary, confidential, or All Rights Reserved headers.

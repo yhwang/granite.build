@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """
 End-to-end build tests.
@@ -37,6 +25,7 @@ from libgbtest.abort_cleanup import (
     get_timeout_deadline,
     wait_deadline,
 )
+from libgbtest.buildrunner.artifact_exists import ArtifactExistenceChecker
 from libgbtest.buildrunner.placeholder import PLACEHOLDER
 from libgbtest.buildrunner.utils import (
     ExceptionRaisingThread,
@@ -191,7 +180,7 @@ class BuildTestSpecification(BaseModel):
     space_uri: str
     """Required. Overrides the space's git_repo_uri so the build resolves space:// URIs
     from this space: a local path/``file://`` URI, or a git URI such as
-    ``git+ssh://github.ibm.com/granite-dot-build/gb-test.git@gbspace-config``.  A direct
+    ``git+ssh://git@github.com/<org>/<space-repo>.git@gbspace-config``.  A direct
     BuildRunner never creates PRs; BuildWatcher/BuildRunnerJob runs against a git space
     still create (and are verified for) PRs."""
     tests: list[str] = ["runner", "runner_cancellation"]
@@ -374,7 +363,7 @@ def get_test_data_root() -> Path:
     ``.parent.parent`` levels — those break the moment a test file moves up or
     down a directory.  Top-down reads like::
 
-        get_test_data_root() / "ibm" / "buildrunner" / "k8s"
+        get_test_data_root() / "standalone" / "buildrunner" / "bash"
 
     are stable against test-tree reorganization.
 
@@ -525,7 +514,6 @@ class AbstractBuildTest(AbstractSingletonStorageUsingPreloadedSpaceTest):
             space = StoredSpace(
                 name=test_spec.space_name,
                 git_repo_uri=test_spec.space_uri,
-                lakehouse_namespace="",
             )
             self.storage.space_storage.add([space])
         else:
@@ -1323,6 +1311,9 @@ class AbstractBuildTest(AbstractSingletonStorageUsingPreloadedSpaceTest):
         artifacts = self.storage.artifact_registry.get_by_where(
             {"created_by_build_id": build_id}
         )
+        # Store-backed URIs (s3://, hf://) are checked via the store their
+        # target's environment routed them to, not a bare uri.exists().
+        checker = ArtifactExistenceChecker(self.storage)
         for artifact in artifacts:
             assert artifact.status in status_list, self._failed_build_msg(
                 build_id,
@@ -1334,8 +1325,8 @@ class AbstractBuildTest(AbstractSingletonStorageUsingPreloadedSpaceTest):
                 raise AssertionError(
                     f"Could not resolve artifact uri {artifact.uri} to an object: {e}"
                 ) from e
-            assert (
-                uri.exists()
+            assert checker.exists(
+                artifact, uri
             ), f"URI {artifact.uri} does not exist in artifact storage"
 
     def _verify_target_artifacts(

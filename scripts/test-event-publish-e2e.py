@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+
+# SPDX-License-Identifier: Apache-2.0
+
 """
 End-to-end test for build event notifications via RabbitMQ.
 
@@ -81,7 +84,7 @@ def start_gbserver(port: int, build_dir: str) -> threading.Thread:
     """Start gbserver in standalone mode in a background thread."""
     os.environ["GBSERVER_METADATA_STORAGE"] = "sqlite"
     os.environ["GBSERVER_DEFAULT_BUILDRUNNER_TYPE"] = "thread"
-    os.environ["GB_ENVIRONMENT"] = "STANDALONE"
+    os.environ["GBSERVER_MODE"] = "standalone"
     os.environ["GBSERVER_EVENT_PUBLISHING_ENABLED"] = "true"
 
     from gbserver.commands.command_standalone import _run_standalone

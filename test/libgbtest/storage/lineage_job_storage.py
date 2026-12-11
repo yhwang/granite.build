@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Shared tests for the lineage job table, ``gb_lineage_job``.
 
@@ -21,7 +9,6 @@ tables, so they never touch the real one:
 
 - test/unit/storage/sqlite/test_sqlite_lineage_job_storage.py (SQLite)
 - test/unit/storage/postgres/test_postgres_lineage_job_storage.py (local PostgreSQL)
-- test/integration/ibm/storage/sql/test_sql_lineage_job_storage.py (hosted PostgreSQL)
 """
 
 import time
@@ -273,7 +260,7 @@ class BaseLineageJobStorageTest(AbstractStorageTest):
                 owner="bob",
                 status="FAILED",
                 started_at="2026-02-03 04:05:06",
-                source_system="lakehouse",
+                source_system="importer",
             )
         )
         found = storage.get_job("J1")
@@ -284,10 +271,10 @@ class BaseLineageJobStorageTest(AbstractStorageTest):
         assert found.started_at == "2026-02-03 04:05:06"
         # source_system is now in the row table, not the job table;
         # it's stored in the attributes blob for provenance tracking
-        assert found.attributes.get("origin", {}).get("system") == "lakehouse"
+        assert found.attributes.get("origin", {}).get("system") == "importer"
 
     def test_round_trip_source_without_a_space(self):
-        """Lakehouse has no notion of a space or an owner; the columns hold "" rather
+        """An importer has no notion of a space or an owner; the columns hold "" rather
         than NULL so they behave under an IN like every other value."""
         storage = self._get_tested_storage()
         storage.add(

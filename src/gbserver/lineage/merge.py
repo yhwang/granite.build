@@ -1,23 +1,11 @@
 #
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Write-time dedup for the lineage index: one copy per execution, whoever wrote it.
 
 ``gb_lineage_index`` is the source of truth, and more than one writer fills it: the
-indexer (from ``gb_targets`` or a lineage store) and the Lakehouse importer. They can
-describe the *same* execution -- a granite.build target run is pushed to Lakehouse
+indexer (from ``gb_targets`` or a lineage store) and an external importer. They can
+describe the *same* execution -- an importer may record a granite.build target run
 under ``job_id = targetrun.uuid``, the very id the indexer uses -- so a plain insert
 that tolerates the unique collision would keep whichever copy landed first and throw
 the other away, even when the second knew more (the namespace, the payloads, the
@@ -55,8 +43,8 @@ from gbserver.lineage.attributes import (
     ORIGIN,
     ORIGIN_SYSTEM,
 )
+from gbserver.storage.lineage_index_storage import ILineageIndexStorage
 from gbserver.storage.lineage_job_storage import ILineageJobStorage
-from gbserver.storage.lineage_row_storage import ILineageRowStorage
 from gbserver.storage.stored_lineage_job import StoredLineageJob
 from gbserver.storage.stored_lineage_row import (
     MAX_JOB_ID_LENGTH,
@@ -86,7 +74,7 @@ _JOB_COLUMNS = ("job_namespace", "space_name", "owner", "status", "started_at")
 # Statuses a job moves on from. Fill-blank alone would freeze a record written
 # while the job ran at RUNNING forever, so a finished status replaces one of these
 # (column and ``job.status`` alike, with ``job.completed_at`` taken along). Matched
-# case-insensitively: granite.build, W&B and Lakehouse spell them differently.
+# case-insensitively: granite.build, W&B and importers spell them differently.
 _IN_PROGRESS_STATUSES = frozenset(
     {"running", "pending", "queued", "started", "starting", "created", "submitted"}
 )
@@ -235,7 +223,7 @@ def upsert_job(
     return UPDATED
 
 
-def upsert_row(storage: ILineageRowStorage, row: StoredLineageRow) -> str:
+def upsert_row(storage: ILineageIndexStorage, row: StoredLineageRow) -> str:
     """Add ``row``, or merge it into the stored row with the same identity.
 
     Also applies the terminal rule from the module docstring, in both directions: a
@@ -303,7 +291,7 @@ def _same_identity(
     return None
 
 
-def _delete_stale(storage: ILineageRowStorage, stale: List[StoredLineageRow]) -> None:
+def _delete_stale(storage: ILineageIndexStorage, stale: List[StoredLineageRow]) -> None:
     if stale:
         storage.delete([stored.uuid for stored in stale])
 

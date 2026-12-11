@@ -40,7 +40,7 @@ Methods are discovered by prefix using `get_fns_with_prefix()`. The suffixes (e.
 
 > **Asset store `mode` invariant.** `pullasset_*` / `pushasset_*` dispatch is by store *type*
 > (`SUFFIX`), not by the `assetstores` entry's `mode`. `mode` is meaningful **only in k8s**
-> (`afm_mount`/`cos_mount`/`cos_pull`/`dmf_pull`/`hf_pull` select mount vs. copy vs. queued step).
+> (`afm_mount`/`cos_mount`/`cos_pull`/`hf_pull` select mount vs. copy vs. queued step).
 > Every other environment ignores `mode` and prefers `"default"` (or unset); via
 > `Environment._warn_non_default_mode`, a non-`default` value is accepted for backwards
 > compatibility but logs a deprecation warning at pull/push time.
@@ -235,8 +235,6 @@ themselves (URI schemes, secrets, configuration), see [Asset stores](../asset-st
 
 | Method | Store type | Mode |
 |--------|-----------|------|
-| `pullasset_lhstore` | Lakehouse | `dmf_pull` — injects a `lhpull` built-in step |
-| `pushasset_lhstore` | Lakehouse | Injects a `lhpush` built-in step |
 | `pullasset_cosstore` | IBM COS | `cos_pull` — injects a `cosrclone` built-in step |
 | `pushasset_cosstore` | IBM COS | Injects a `cosrclone` built-in step |
 
@@ -244,7 +242,7 @@ themselves (URI schemes, secrets, configuration), see [Asset stores](../asset-st
 [inherited from the base class](#built-in-asset-stores-env-mem) rather than defined here — as they are
 for every environment.
 
-For Lakehouse and COS stores, loading/pushing is delegated to built-in steps that run as additional LSF jobs in the pipeline.
+For COS stores, loading/pushing is delegated to built-in steps that run as additional LSF jobs in the pipeline.
 
 ---
 
@@ -366,11 +364,37 @@ themselves (URI schemes, secrets, configuration), see [Asset stores](../asset-st
 
 | Method | Store type | Mode |
 |--------|-----------|------|
-| `pullasset_lhstore` | Lakehouse | `dmf_pull` — injects a `lhpull` step (runs as a Helm job before the main workload) |
-| `pushasset_lhstore` | Lakehouse | Injects a `lhpush` step |
 | `pullasset_cosstore` | IBM COS | `cos_rclone` or custom step |
 | `pushasset_cosstore` | IBM COS | Custom rclone step |
 | `pullasset_hfstore` | HuggingFace | Downloads model/dataset into a PVC path |
+
+---
+
+## `Skypilot` — asset stores
+
+The `Skypilot` environment ([`skypilot.py`](../../src/gbserver/environment/skypilot.py)) implements
+these `pullasset_*`/`pushasset_*` methods. Each one queues a built-in step from
+`builtins/steps/skypilot/` that runs as its own SkyPilot task. Those steps exchange data with the
+main step through `shared_workdir`. See [SkyPilot](../environments/skypilot.md) for the
+`environment.yaml` config.
+
+| Method | Store type | Behavior |
+|--------|-----------|----------|
+| `pullasset_hfstore` | HuggingFace | Injects an `hfpull` step (or, with `inline: true`, downloads in the main step's setup) |
+| `pushasset_hfstore` | HuggingFace | Injects an `hfpush` step |
+| `pullasset_cosstore` | S3 / COS | Injects an `s3pull` step (AWS CLI) bound at `<cache>/<uri hash>`, a locked, versioned cache shared across builds; each consuming target run is bound to its own `<run workdir>/.gb_inputs/<uri hash>` link to the version it takes a reader lease on (`_caches_pulled_binding` is off for s3/cos, so every target pulls), and entries downloaded more than `cache_max_age_days` ago are evicted under their lock unless leased |
+| `pushasset_cosstore` | S3 / COS | Injects an `s3push` step (file → exact key, directory → prefix sync) |
+
+For S3 / COS, the endpoint, region and credential secret names come from the dispatched store
+(helpers in [`_skypilot_cos.py`](../../src/gbserver/environment/_skypilot_cos.py)). An environment
+can therefore list one store per endpoint. Credentials are resolved by
+`Cosstore.resolve_credentials` (space secrets, then the same-named env var, as hf's
+`resolve_token` does) and passed to the step as `AWS_*` launcher envs. Setting
+Build validation checks `s3://` / `cos://` inputs through the target environment's
+`input_exists`. It uses the same store routing as pull and push, then calls
+`Cosstore.uri_exists`. It never uses the process-wide assetstore registry, which can be empty on
+the validating thread or hold another environment's store for the same prefix.
+`GBTEST_MOCK_COS` short-circuits both steps and the existence check.
 
 ---
 

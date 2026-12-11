@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+
+# SPDX-License-Identifier: Apache-2.0
+
 # Build the gbmcp Claude Code plugin from the in-repo skills + docs.
 #
 # The plugin is the OUT-OF-REPO / pip distribution of the agent integration: it
@@ -53,8 +56,8 @@ cat > "$TARGET/.claude-plugin/plugin.json" <<'JSON'
 JSON
 
 # 4. .mcp.json — stdio launch of the pip-installed gbmcp (auto-loaded from root).
-#    GB_ENVIRONMENT pins standalone (else gbcli freezes PROD at import); the port
-#    is shared between the tools' GBSERVER_HOST and gbserver_start's launch port.
+#    gbmcp pins the local context itself; GBSERVER_PORT is the port of the
+#    gbserver it starts and its tools call.
 cat > "$TARGET/.mcp.json" <<'JSON'
 {
   "mcpServers": {
@@ -62,9 +65,7 @@ cat > "$TARGET/.mcp.json" <<'JSON'
       "type": "stdio",
       "command": "gbmcp",
       "env": {
-        "GB_ENVIRONMENT": "STANDALONE",
-        "GBSERVER_PORT": "${GBSERVER_PORT:-8080}",
-        "GBSERVER_HOST": "http://127.0.0.1:${GBSERVER_PORT:-8080}"
+        "GBSERVER_PORT": "${GBSERVER_PORT:-8080}"
       }
     }
   }

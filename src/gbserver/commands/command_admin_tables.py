@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 
 import subprocess
@@ -25,9 +13,9 @@ from gbserver.storage import singleton_storage
 from gbserver.storage.stored_build import StoredBuild
 from gbserver.storage.stored_step_run import StoredStepRun
 from gbserver.storage.stored_target_run import StoredTargetRun
+from gbserver.types import constants
 from gbserver.types.constants import (
     GB_ENVIRONMENT,
-    GB_ENVIRONMENT_CONFIG,
     GB_METADATA_STORAGE,
     GBSERVER_SQL_DBNAME,
     GBSERVER_SQL_SCHEMA,
@@ -72,7 +60,9 @@ def cli(
     print(f"Dry run               : {dry_run}")
     print(f"G.B environment       : {GB_ENVIRONMENT}")
     print(f"Admin/metadata storage: {GB_METADATA_STORAGE}")
-    print(f"OpenShift project     : {GB_ENVIRONMENT_CONFIG.default_pod_namespace}")
+    print(
+        f"OpenShift project     : {constants.DEPLOYMENT_SETTINGS.default_pod_namespace}"
+    )
     print(f"SQL db.schema         : {GBSERVER_SQL_DBNAME}.{GBSERVER_SQL_SCHEMA}")
 
     print("Do you want to proceed? (yes/no)")
@@ -269,7 +259,7 @@ def fail_pending_without_pr(dry_run: bool):
 
 
 def get_zombie_build_ids() -> tuple[bool, list[str]]:
-    project = GB_ENVIRONMENT_CONFIG.default_pod_namespace
+    project = constants.DEPLOYMENT_SETTINGS.default_pod_namespace
     if not oc_project(project):
         return False, []  # And error message was issued.
 

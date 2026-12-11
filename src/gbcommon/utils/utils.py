@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 import base64
 import hashlib
@@ -87,13 +75,6 @@ def short_alphanumeric_lower_hash(input_string):
 # def random_string(length: int = 8):
 #     characters = string.ascii_lowercase + string.digits
 #     return "".join(random.choice(characters) for i in range(length))
-
-
-# def get_lineage_link(build_id: str) -> str:
-#     """Get the link to the lineage given the build ID."""
-#     WEB_UI_URL = gb_environment_config()["web_ui_url"]
-#     build_lineage_url = f"{WEB_UI_URL}/builds/{build_id}/lineage"
-#     return build_lineage_url
 
 
 # def unwrap_errors(e: Exception) -> str:

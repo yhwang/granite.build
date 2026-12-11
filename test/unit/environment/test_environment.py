@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 import asyncio
 from pathlib import Path
@@ -60,11 +48,9 @@ def get_test_env(
 class TestEnvironment:
     @pytest.mark.asyncio
     async def test_get_events_from_log_line(self: Self, test_data_dir: Path) -> None:
-        log_line = (
-            "Pushed URI: lh://prod/granite_dot_build.public/tables/gb_tuning_data"
-        )
+        log_line = "Pushed URI: hf://huggingface.co/datasets/org/gb_tuning_data"
         event_q, event_configs, entityrun_metadata = get_test_env(
-            test_data_dir, "lhpush_events.yaml"
+            test_data_dir, "hfpush_events.yaml"
         )
         events = await Environment.get_events_from_log_line(
             log_line=log_line,
@@ -86,7 +72,7 @@ class TestEnvironment:
             ),
             type=BuildEventType.ARTIFACT_PUSHED_EVENT,
             payload=ArtifactPushedEventPayload(
-                uri="lh://prod/granite_dot_build.public/tables/gb_tuning_data",
+                uri="hf://huggingface.co/datasets/org/gb_tuning_data",
                 binding_id="",
                 type=ArtifactType.UNDEFINED,
             ),
@@ -99,7 +85,9 @@ class TestEnvironment:
         self: Self, test_data_dir: Path
     ) -> None:
         event_q = asyncio.Queue()
-        log_line = 'Pushed URI: {"uri": "lh://prod/granite_dot_build.public/tables/gb_tuning_data"}'
+        log_line = (
+            'Pushed URI: {"uri": "hf://huggingface.co/datasets/org/gb_tuning_data"}'
+        )
         event_q, event_configs, entityrun_metadata = get_test_env(
             test_data_dir, "event_field_json_and_template.yaml"
         )
@@ -123,7 +111,7 @@ class TestEnvironment:
             ),
             type=BuildEventType.ARTIFACT_PUSHED_EVENT,
             payload=ArtifactPushedEventPayload(
-                uri="lh://prod/granite_dot_build.public/tables/gb_tuning_data",
+                uri="hf://huggingface.co/datasets/org/gb_tuning_data",
                 binding_id="",
                 type=ArtifactType.UNDEFINED,
             ),

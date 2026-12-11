@@ -1,25 +1,11 @@
 #!/usr/bin/env python3
 
-# Copyright LLM.build Authors
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
 """Tests for the gbserver standalone command."""
 
 import os
-import shutil
 import socket
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -27,13 +13,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from click.testing import CliRunner
-from libgbtest.utils import AbstractSingletonStorageUsingTest
-
-from gbserver.storage.singleton_storage import reset_admin_storage
-from gbserver.storage.sql.engine_cache import get_singleton_engine_cache
-from gbserver.storage.sqlite.storage_factory import SqliteStorageFactory
-from gbserver.storage.storage_factory import StorageFactory
+from libgbtest.utils import AbstractIsolatedSqliteStorageTest
 
 TEST_DATA_DIR = Path(__file__).parent.parent.parent.parent / "test-data"
 STANDALONE_SPACE_DIR = TEST_DATA_DIR / "e2e" / "standalone" / "standalone-quickstart"
@@ -46,38 +26,15 @@ def _find_free_port() -> int:
         return s.getsockname()[1]
 
 
-class TestStandaloneCommand(AbstractSingletonStorageUsingTest):
+class TestStandaloneCommand(AbstractIsolatedSqliteStorageTest):
     """Tests for the gbserver standalone CLI command.
 
-    Based on AbstractSingletonStorageUsingTest so the standalone server registers its
-    space into this test's own prefixed SQLite tables, never into shared ``gb_spaces``
-    left cached by an earlier test. Follows test_build_runner_cli.py: SQLite forced,
-    GB_HOME_DIR isolated to a temp dir, and the whole temp db discarded in teardown.
+    Based on AbstractIsolatedSqliteStorageTest so the standalone server registers its
+    space into this test's own prefixed SQLite tables in a private temp GB_HOME_DIR,
+    never into shared ``gb_spaces`` left cached by an earlier test.
     """
 
-    @classmethod
-    def _get_storage_factory(cls) -> StorageFactory:
-        """Force SQLite, whatever the session's default factory is."""
-        return SqliteStorageFactory()
-
-    def setup_method(self, method):
-        """Isolate GB_HOME_DIR before the base class builds the prefixed storage."""
-        self._prev_gb_home = os.environ.get("GB_HOME_DIR")
-        self._gb_home = tempfile.mkdtemp(prefix="gb_standalone_cmd_")
-        os.environ["GB_HOME_DIR"] = self._gb_home
-        super().setup_method(method)
-
-    def teardown_method(self, method):
-        """Discard the isolated db and restore GB_HOME_DIR (not the base per-table drop,
-        which can hang on a SQLite db the server thread wrote to)."""
-        get_singleton_engine_cache().dispose_all()
-        self.storage = None
-        reset_admin_storage()
-        if self._prev_gb_home is None:
-            os.environ.pop("GB_HOME_DIR", None)
-        else:
-            os.environ["GB_HOME_DIR"] = self._prev_gb_home
-        shutil.rmtree(self._gb_home, ignore_errors=True)
+    _gb_home_prefix = "gb_standalone_cmd_"
 
     def test_command_is_discoverable(self):
         """Verify the standalone command file is auto-discovered by the CLI."""
